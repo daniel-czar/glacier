@@ -74,9 +74,20 @@ public struct StanceNoticedItem: Codable, Sendable, Equatable {
     }
 }
 
-/// The `/stance` result: two to four positions and up to six noticed items.
-/// The model returns JSON; `parse` is forgiving about fences, surrounding
-/// prose, key spellings and extra rows, and strict about the minimum.
+/// Optional, source-anchored handling chosen independently of a position.
+public struct StanceConsideration: Codable, Sendable, Equatable {
+    public let instruction: String
+    public let quote: String
+
+    public init(instruction: String, quote: String) {
+        self.instruction = instruction
+        self.quote = quote
+    }
+}
+
+/// The `/stance` result. Unversioned saved runs retain their noticed items;
+/// live v2 runs carry optional grounded considerations. Legacy parsing keeps
+/// its forgiving behavior, while `parseV2` checks the new top-level shape.
 public struct StanceResult: Codable, Sendable, Equatable {
     public static let minimumPositions = 2
     public static let maximumPositions = 4
@@ -87,16 +98,56 @@ public struct StanceResult: Codable, Sendable, Equatable {
 
     public let positions: [StancePosition]
     public let noticed: [StanceNoticedItem]
+    public let schemaVersion: Int?
+    public let considerations: [StanceConsideration]
+    public var isV2: Bool { schemaVersion == 2 }
 
     public init(positions: [StancePosition], noticed: [StanceNoticedItem] = []) {
         self.positions = positions
         self.noticed = noticed
+        self.schemaVersion = nil
+        self.considerations = []
+    }
+
+    public init(positions: [StancePosition], considerations: [StanceConsideration]) {
+        self.positions = positions
+        self.noticed = []
+        self.schemaVersion = 2
+        self.considerations = considerations
+    }
+
+    private enum CodingKeys: String, CodingKey { case schemaVersion, positions, noticed, considerations }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let version = try container.decodeIfPresent(Int.self, forKey: .schemaVersion)
+        let positions = try container.decode([StancePosition].self, forKey: .positions)
+        switch version {
+        case nil:
+            self.init(positions: positions, noticed: try container.decodeIfPresent([StanceNoticedItem].self, forKey: .noticed) ?? [])
+        case 2:
+            self.init(positions: positions, considerations: try container.decode([StanceConsideration].self, forKey: .considerations))
+        default:
+            throw DecodingError.dataCorruptedError(forKey: .schemaVersion, in: container, debugDescription: "unsupported stance schema")
+        }
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        try container.encode(positions, forKey: .positions)
+        if isV2 {
+            try container.encode(2, forKey: .schemaVersion)
+            try container.encode(considerations, forKey: .considerations)
+        } else {
+            try container.encode(noticed, forKey: .noticed)
+        }
     }
 
     public static func parse(_ text: String) -> StanceResult? {
         guard let start = text.firstIndex(of: "{"), let end = text.lastIndex(of: "}"), start < end,
               let object = try? JSONSerialization.jsonObject(with: Data(text[start...end].utf8)) as? [String: Any]
         else { return nil }
+        if object["schemaVersion"] != nil { return parseV2(text) }
         let rawPositions = (object["positions"] ?? object["options"]) as? [Any] ?? []
         var positions: [StancePosition] = []
         for case let row as [String: Any] in rawPositions {
@@ -122,11 +173,55 @@ public struct StanceResult: Codable, Sendable, Equatable {
         return StanceResult(positions: positions, noticed: noticed)
     }
 
-    private static func text(_ value: Any?, limit: Int) -> String? {
+    /// Live v2 structure. Unsupported optional rows are removed by `grounded`,
+    /// while a malformed position or top-level shape rejects the result.
+    public static func parseV2(_ text: String) -> StanceResult? {
+        guard let object = try? JSONSerialization.jsonObject(with: Data(text.utf8)) as? [String: Any],
+              Set(object.keys) == Set(["schemaVersion", "positions", "considerations"]),
+              let version = object["schemaVersion"] as? Int, version == 2,
+              let rows = object["positions"] as? [[String: Any]],
+              (minimumPositions...maximumPositions).contains(rows.count),
+              let optionalRows = object["considerations"] as? [Any]
+        else { return nil }
+        var positions: [StancePosition] = []
+        for row in rows {
+            guard Set(row.keys) == Set(["title", "approach", "kind"]),
+                  let title = Self.text(row["title"], limit: maximumTitleCharacters, truncate: false),
+                  let approach = Self.text(row["approach"], limit: maximumApproachCharacters, truncate: false),
+                  let kindText = row["kind"] as? String,
+                  let kind = StancePositionKind(rawValue: kindText)
+            else { return nil }
+            positions.append(StancePosition(title: title, approach: approach, kind: kind))
+        }
+        let considerations = optionalRows.prefix(maximumNoticed).compactMap { value -> StanceConsideration? in
+            guard let row = value as? [String: Any],
+                  Set(row.keys) == Set(["instruction", "quote"]),
+                  let instruction = Self.text(row["instruction"], limit: maximumNoteCharacters, truncate: false),
+                  let quote = Self.text(row["quote"], limit: 400, truncate: false)
+            else { return nil }
+            return StanceConsideration(instruction: instruction, quote: quote)
+        }
+        return StanceResult(positions: positions, considerations: considerations)
+    }
+
+    /// A bad evidence quote removes only its optional suggestion. Repeated or
+    /// overlapping real quotes remain valid and can fall back to request scope.
+    public func grounded(in source: String) -> StanceResult {
+        guard isV2 else { return self }
+        var seen: Set<String> = []
+        let kept = considerations.filter { item in
+            if case .absent = OmniAnnotationRanges.quoteMatch(ofQuote: item.quote, inRawText: source) { return false }
+            return seen.insert(item.instruction).inserted
+        }
+        return StanceResult(positions: positions, considerations: kept)
+    }
+
+    private static func text(_ value: Any?, limit: Int, truncate: Bool = true) -> String? {
         guard let raw = value as? String else { return nil }
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
-        return trimmed.count > limit ? String(trimmed.prefix(limit)) : trimmed
+        if trimmed.count > limit { return truncate ? String(trimmed.prefix(limit)) : nil }
+        return trimmed
     }
 
     /// The stored result text: deterministic, so receipts and the pad agree.
@@ -144,7 +239,11 @@ public struct StanceResult: Codable, Sendable, Equatable {
             lines.append("\(index + 1). \(position.title)")
             lines.append("   \(position.approach)")
         }
-        if !noticed.isEmpty {
+        if isV2, !considerations.isEmpty {
+            lines.append("")
+            lines.append("Considerations")
+            for item in considerations { lines.append("- \(item.instruction) — “\(item.quote)”") }
+        } else if !noticed.isEmpty {
             lines.append("")
             lines.append("Noticed")
             for item in noticed {

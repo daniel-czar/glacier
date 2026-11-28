@@ -317,7 +317,7 @@ public struct ProviderRuntimeBroker: Sendable {
         let selectedProfileID: String?
         var apiTransition: ModelAPITransitionPermission?
         var orderedIDs: [String]
-        if let selection = dispatch?.selection {
+        if let selection = dispatch?.selection, !selection.isWorkflowDefault {
             source = .invocationOverride(generationID: generationID)
             let selectedID = ProviderRuntimeCatalog.canonicalProfileID(selection.profileID)
             selectedProfileID = selectedID
@@ -334,6 +334,14 @@ public struct ProviderRuntimeBroker: Sendable {
             selectedProfileID = savedID
             orderedIDs = [savedID] + (commandSettings?.savedFallbackProfileIDs ?? []).map(ProviderRuntimeCatalog.canonicalProfileID)
             apiTransition = commandSettings?.savedAPITransition
+        } else if let selection = dispatch?.selection, selection.isWorkflowDefault {
+            // A workflow preference is an automatic candidate, never a manual
+            // override. Online drafts must not silently fall back to a model
+            // known to mishandle this handoff; offline keeps its local ladder.
+            source = .policyDefault
+            let preferredID = ProviderRuntimeCatalog.canonicalProfileID(selection.profileID)
+            selectedProfileID = preferredID
+            orderedIDs = [preferredID] + (offline ? command.offlineProfileIDs.filter { $0 != preferredID } : [])
         } else {
             source = .policyDefault
             selectedProfileID = nil
@@ -769,7 +777,7 @@ public struct ProviderRuntimeBroker: Sendable {
                 policyVersion: policy.version,
                 settingsRevision: settings.revision,
                 generationID: generationID,
-                selectionSource: resolution?.selectionSource ?? (request.dispatch?.selection == nil ? .policyDefault : .invocationOverride(generationID: generationID)),
+                selectionSource: resolution?.selectionSource ?? (request.dispatch?.selection?.isWorkflowDefault == false ? .invocationOverride(generationID: generationID) : .policyDefault),
                 selectedProfileID: resolution?.selectedProfileID ?? request.dispatch?.selection?.profileID,
                 apiTransition: resolution?.apiTransition
             )
@@ -898,6 +906,8 @@ public struct ProviderRuntimeBroker: Sendable {
             return URLSlug.isValid(slug)
         case .stancePositions:
             return StanceResult.parse(text) != nil
+        case .stanceConsiderationsV2:
+            return StanceResult.parseV2(text) != nil
         case .findQuery:
             return FindQueryReply.parse(text) != nil
         }

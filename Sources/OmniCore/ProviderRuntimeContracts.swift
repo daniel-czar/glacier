@@ -340,17 +340,40 @@ public struct ModelAPITransitionPermission: Codable, Sendable, Equatable, Hashab
     }
 }
 
-/// The user's deliberate one-invocation selection. It travels with the
-/// invocation input and expires with that generation; follow-ups never inherit it.
+/// An invocation-scoped route hint. A deliberate UI choice may bypass quality
+/// qualification; a workflow default remains automatic and qualified.
+/// Both expire with this generation; follow-ups never inherit either one.
 public struct ModelInvocationSelection: Codable, Sendable, Equatable, Hashable {
     public let profileID: String
-    /// Required in addition to the profile when the profile's connection is an
-    /// optional API alternative; false never permits an API billing route.
+    /// Required in addition to an explicit profile choice when the connection
+    /// is an optional API alternative. Workflow defaults ignore this value.
     public let permitsAPIRoute: Bool
+    /// The workflow's preferred qualified profile, subordinate to a saved
+    /// command choice and never an API route authorization.
+    public let isWorkflowDefault: Bool
 
-    public init(profileID: String, permitsAPIRoute: Bool = false) {
+    public init(profileID: String, permitsAPIRoute: Bool = false, isWorkflowDefault: Bool = false) {
         self.profileID = profileID
         self.permitsAPIRoute = permitsAPIRoute
+        self.isWorkflowDefault = isWorkflowDefault
+    }
+
+    private enum CodingKeys: String, CodingKey { case profileID, permitsAPIRoute, isWorkflowDefault }
+
+    public init(from decoder: any Decoder) throws {
+        let values = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            profileID: try values.decode(String.self, forKey: .profileID),
+            permitsAPIRoute: try values.decodeIfPresent(Bool.self, forKey: .permitsAPIRoute) ?? false,
+            isWorkflowDefault: try values.decodeIfPresent(Bool.self, forKey: .isWorkflowDefault) ?? false
+        )
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var values = encoder.container(keyedBy: CodingKeys.self)
+        try values.encode(profileID, forKey: .profileID)
+        try values.encode(permitsAPIRoute, forKey: .permitsAPIRoute)
+        if isWorkflowDefault { try values.encode(true, forKey: .isWorkflowDefault) }
     }
 }
 

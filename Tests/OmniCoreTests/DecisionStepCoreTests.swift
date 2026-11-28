@@ -187,6 +187,41 @@ final class DecisionStepCoreTests: XCTestCase {
         XCTAssertNil(StanceResult.readable("Hi Mira, Thursday works."))
     }
 
+    func testV2StanceDropsOnlyUnsupportedOptionalConsiderations() throws {
+        let reply = #"{"schemaVersion":2,"positions":[{"title":"Accept","approach":"Say yes.","kind":"accept"},{"title":"Decline","approach":"Say no.","kind":"decline"}],"considerations":[{"instruction":"Acknowledge the deadline.","quote":"Thursday"},{"instruction":"Invent a reason.","quote":"not in the source"},{"instruction":"Acknowledge the deadline.","quote":"Thursday"}]}"#
+        let parsed = try XCTUnwrap(StanceResult.parseV2(reply))
+        XCTAssertTrue(parsed.isV2)
+        XCTAssertEqual(parsed.considerations.count, 3)
+        let grounded = parsed.grounded(in: mail)
+        XCTAssertEqual(grounded.positions, parsed.positions)
+        XCTAssertEqual(grounded.considerations, [StanceConsideration(instruction: "Acknowledge the deadline.", quote: "Thursday")])
+        XCTAssertEqual(StanceResult.parse(grounded.canonicalJSON), grounded)
+        XCTAssertTrue(grounded.readableText.contains("Acknowledge the deadline."))
+        XCTAssertNil(StanceResult.parseV2(#"{"schemaVersion":2,"positions":[{"title":"Only","approach":"One.","kind":"other"}],"considerations":[]}"#))
+        XCTAssertNil(StanceResult.parseV2("```json\n" + reply + "\n```"))
+    }
+
+    func testV2AllowsNoConsiderationsAndDoesNotTruncateOptionalText() throws {
+        let positions = #"[{"title":"Accept","approach":"Say yes.","kind":"accept"},{"title":"Decline","approach":"Say no.","kind":"decline"}]"#
+        let empty = try XCTUnwrap(StanceResult.parseV2("{\"schemaVersion\":2,\"positions\":\(positions),\"considerations\":[]}"))
+        XCTAssertEqual(empty.considerations, [])
+        let long = String(repeating: "x", count: StanceResult.maximumNoteCharacters + 1)
+        let malformed = "{\"schemaVersion\":2,\"positions\":\(positions),\"considerations\":[{\"instruction\":\"\(long)\",\"quote\":\"Thursday\"}]}"
+        XCTAssertEqual(StanceResult.parseV2(malformed)?.considerations, [])
+        let legacy = try XCTUnwrap(StanceResult.parse(#"{"positions":[{"title":"Accept","approach":"Yes."},{"title":"Decline","approach":"No."}],"noticed":[{"note":"Keep the original point."}]}"#))
+        XCTAssertFalse(legacy.isV2)
+        XCTAssertEqual(legacy.noticed.count, 1)
+        XCTAssertEqual(try JSONDecoder().decode(StanceResult.self, from: Data(legacy.canonicalJSON.utf8)), legacy)
+    }
+
+    func testV2KeepsARepeatedRealQuoteForRequestScopedHandoff() throws {
+        let result = StanceResult(
+            positions: [StancePosition(title: "Accept", approach: "Yes.", kind: .accept), StancePosition(title: "Decline", approach: "No.", kind: .decline)],
+            considerations: [StanceConsideration(instruction: "Acknowledge the repeated point.", quote: "Thursday")]
+        )
+        XCTAssertEqual(result.grounded(in: "Thursday or Thursday /stance").considerations.count, 1)
+    }
+
     // MARK: Material sources (D3, D6)
 
     func testMaterialSourcesWordTheOfferRowAndChooseTheDraft() {

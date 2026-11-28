@@ -4,7 +4,7 @@ alias: raven crumble start any tiny review
 kind: architecture
 title: Glacier architecture
 created: '2026-11-02'
-updated: '2026-11-05'
+updated: '2026-11-28'
 tags:
 - glacier
 - macos
@@ -39,6 +39,11 @@ Desktop invocations reserve foreground order before asynchronous work starts. Na
 For local Markdown links selected with Hyper O, R or G, the path destination takes precedence over display text and URL guesses. Glacier resolves absolute, home-relative and file URL destinations directly; G does not query the configured search index for those links. Search remains the fallback for other G input. Only existing local paths are acted on, and line or heading references are removed only when the literal path does not exist. Relative destinations have no implicit base in Glacier.
 
 Shutdown is terminal for the desktop and native workspace: queued settings changes and actions cannot restart services or reopen a panel. Session revision checks discard stale completions; cancellation of a still-current request resolves through the existing failure state instead of leaving a busy indicator indefinitely.
+
+Mail's selection path uses bounded WebKit text markers on the focused web
+area when the normal selection attributes cannot supply text. Weather keeps
+its panel open through Core Location consent and reconciles focus return with
+the authorization callback. Switching to an unrelated app still dismisses it.
 
 ## Deliberate boundaries
 
@@ -114,6 +119,23 @@ fallbacks repeatedly invented commitments or calendar facts. A general planner
 would add machinery without addressing a different failure, so this repair stays
 inside drafting. The second model pass reduces tested semantic errors; it is not
 a guarantee of semantic correctness.
+
+New `/stance` results use a versioned schema for actionable, quote-backed
+considerations. The controller validates quotes against source material before
+displaying the choices and carries selected instructions into the linked draft.
+Legacy results retain their original display and picking behavior. The linked
+draft uses the existing provider broker, with explicit and saved selections
+taking precedence over an eligible qualified workflow default.
+
+## Paper
+
+Paper's domain and presentation targets parse the query, normalize registry
+records and format citations. The standalone composition supplies the registry
+transport, the OpenAlex Keychain item, and `paper/copied.json` beneath Glacier's
+own workspace root. The Paper panel has no durable run. The registry path stays
+separate from the model broker. When Paper's automatic AI request is enabled, a
+configured model can suggest a search, and every displayed record still comes
+from a registry or the local copied-paper library.
 
 ## Calendar offsets and native navigation
 

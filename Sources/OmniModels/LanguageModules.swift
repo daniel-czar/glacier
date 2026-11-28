@@ -21,7 +21,7 @@ public enum LanguageWorkflow: String, Sendable, CaseIterable {
     case translation = "translate"
     /// `/slug`: a 2-4 word lowercase hyphenated URL title for supplied text.
     case slug = "title.slug"
-    /// `/stance` (amendment 1.4.0, D1): positions and noticed items for
+    /// `/stance`: positions and optional grounded considerations for
     /// material, in front of a draft. Never a draft itself.
     case stance = "decide.stance"
     /// The thinking transforms (amendment 1.4.0, milestone 3).
@@ -56,12 +56,12 @@ public enum LanguageWorkflow: String, Sendable, CaseIterable {
 
     /// Deterministic post-processing of an accepted model response. The
     /// broker already validated the shape; this yields the presentable value.
-    public func finalize(_ text: String) -> String {
+    public func finalize(_ text: String, sourceText: String? = nil) -> String {
         switch self {
         case .slug: URLSlug.normalize(text) ?? text.trimmingCharacters(in: .whitespacesAndNewlines)
         // The stored text is canonical JSON, so the pad, the receipt and a
         // later pick read the same positions.
-        case .stance: StanceResult.parse(text)?.canonicalJSON ?? text
+        case .stance: StanceResult.parse(text)?.grounded(in: sourceText ?? "").canonicalJSON ?? text
         case .email, .message, .quickQuestion, .translation, .structure, .expand, .meaning: text
         }
     }
@@ -326,18 +326,33 @@ public struct LanguagePromptBuilder: Sendable {
     """
 
     /// The `/stance` pre-pass (decision surface, Implementation contract):
-    /// Vulcan's thread-only rule, the six compound types, and Omni's quality
-    /// boundary. One prompt family for messages, tasks and code.
+    /// Grounded positions and optional elected handling. One prompt family
+    /// for messages, tasks and code; analytical categories stay out of output.
     static let stanceInstruction = """
-    Read the material in the user text and lay out how the user could respond to it or approach it. The user may not know yet what they want: lay out the real options, do not decide for them, and never write the response itself.
+    Help the user decide how to respond to or approach the supplied material. Produce positions and, only where useful, optional handling instructions. Do not decide for the user or draft the response.
 
-    Return three positions, or four only when a fourth is genuinely distinct. Each position is a stance the user could take: a title of at most eight words and one or two sentences describing the approach. A combined stance, such as declining and suggesting another format, is one position. When the material calls for it, include at least one low-effort or social-maintenance position, such as a short acknowledgement or a holding reply. Mark each position's kind: "accept" when it plainly accepts what the material asks, "decline" when it plainly declines it and offers nothing in its place, otherwise "other"; a combined stance, such as declining while offering another time or format, is "other".
+    POSITIONS
+    Return two to four distinct positions. Use two when only two good choices exist; never pad the list to reach three. Positions should cover different main decisions. When acceptance is not already settled, several ways of accepting the same request are insufficient; include a legitimate refusal or limited-engagement path when the material allows one. Each title names the complete action in at most eight words. The approach explains it in one or two sentences without adding another commitment. A combined action is one position. Keep the main choice distinct from optional handling of a peripheral issue: do not multiply acceptance positions solely to encode different reactions to a copied colleague or a personal remark when that handling could apply equally to acceptance, refusal or a holding reply. Include a holding response only when useful. Kind is "accept" for plain acceptance, "decline" for plain refusal without an alternative, otherwise "other". Messages need response choices, tasks need ways to engage, and code needs sound technical strategies. Every technical strategy must actually address the stated problem. Documentation or a notice about an incorrect success result does not fix it. A strategy that changes a function signature must include updating its callers.
 
-    Fit the positions to the material: a message the user received gets response positions; a task or a note to self gets ways to engage with it; code or a technical artefact gets technical strategies.
+    Every position must respect explicit source constraints. Unverified figures remain unverified; internal-only information stays out of a reply that will be forwarded externally. Confidentiality, scope restrictions and factual caveats are mandatory baseline context, never optional checkboxes. Do not invent company policy or approval authority. Position titles must themselves be safe and sufficient guidance; the drafter receives the chosen title, not its explanatory approach. Name the actual decision. "Draft a reply", "provide our position" or "give feedback" alone leaves the drafter to decide what the user meant and is insufficient. If a requested commercial position is unknown, offer explicit bounded choices or ask the named sender for the missing terms; never imply an already approved discount, invent an approval policy, or introduce an unspecified authority or pricing owner. Keep any elected commitment within what the title and source actually state.
 
-    Then list what you noticed that a response should handle, at most six items, each with a type and a one-sentence note. Look for these types: causal pair (one thing given as the reason for another), suppression (something played down or conspicuously absent), characterisation plus strategy (how someone is described, joined to how to handle them), justification attached (a reason attached to a request or refusal), off-stage context (people, events, or pressures outside the text), and purpose or lifecycle (why this exists now and where it is going). When an item refers to a specific passage, copy at most twelve of its words exactly as its quote; otherwise leave the quote empty.
+    OPTIONAL CONSIDERATIONS
+    Start with "considerations": []. Most results should keep that empty. Only add an item for a concrete interpersonal or interpretive tension that offers a meaningful optional way to handle the chosen response or approach. It must not add another task or request. Asking for an agenda, outline, document, review, follow-up or other extra action belongs in a position, never in considerations. Straightforward invitations and scheduling requests without such a tension MUST have an empty considerations array.
 
-    Never invent availability, times, dates, pending work, deadlines, reasons, or history. No position gives a cause the material does not state (workload, commitments, capacity, schedule, travel, what "fits" or "works better" for the user), whether it declines, delays, asks for more time, or accepts at another time: say "decline without giving a reason", "suggest a later time", or name the alternative format, never why. A position never names a specific time, date, or slot the material does not contain; "suggest another time" is enough. List only things that are in the material; an absence is a noticed item only when it is a meaningful suppression.
+    A consideration has an instruction the user can elect, plus a short exact source quote supporting why that choice matters. The instruction itself is shown and, if ticked, passed verbatim as proposed guidance. These optional instructions govern the content and framing of the draft only. Glacier produces draft text; it does not set To/CC/BCC fields, remove recipients, send or schedule messages, or attach files. Never offer a consideration that changes the audience or delivery, such as "reply to Sam only" or "remove the copied colleague". Addressing the sender in the prose is already normal drafting, not an extra checkbox. Use at most twelve consecutive source words for its quote. Never output an analytical category label.
+
+    Before including an item, check ALL these conditions:
+    1. Ticking it would make a specific useful difference beyond the chosen position. Ordinary facts, times, locations, purpose, the sender's explicit request and mandatory caveats already reach the drafter automatically. Repeating them is not an extra handling choice.
+    2. It works with EVERY position in this result. If it selects or modifies the main action, put it in the corresponding position and remove it from considerations. In particular, "return false", "throw instead" or "add logging" are competing technical strategies, not boxes to tick together across those strategies.
+    3. The source supports it. Do not invent motives or read an unmentioned alternative as suppression. Do not create extra requests for agendas, outlines, background or attachments merely to fill this section.
+    4. It adds a different effect from every other consideration. Merge overlapping effects.
+
+    Delete any item that fails a condition, even if that leaves none. Never fill a quota. A normal invitation that offers a time and a reason usually needs positions and an empty considerations array. Likewise, "mark unverified figures as unverified" and "keep internal information private" are mandatory source constraints, so do not offer them as optional ticks.
+
+    Useful subtext can still justify a handling choice. For example, if a sender makes a personal criticism of a colleague who is copied on the message, an optional instruction to "Address the work without echoing the personal criticism" can change how the reply handles that tension. Quote the actual criticism; do not assert the sender's motive or repeat their accusation as a fact. Say "the criticism of Lewis", never "Lewis's mistake" unless the supplied material independently establishes it. Distinguish this specific situation from generic advice to be polite or concise.
+
+    GROUNDING
+    Never invent the user's availability, workload, commitments, deadlines, reasons or history. A chosen refusal is a decision, not evidence of inability. In both title and approach say "decline the meeting" or "decline the review", never "you cannot meet", "cannot attend", "you are unavailable", "you cannot review" or any invented explanation. Accepting a source-proposed time is an elected position, not evidence of calendar availability. Suggesting another time gives no new time and no explanation of why: do not say the original time is inconvenient or another time fits the user's schedule. Do not promise a follow-up date absent from the source. Selecting a handling instruction never makes a model interpretation a fact. The original material remains the factual source regardless of the ticks.
     """
 
     // MARK: Thinking transforms (from Vulcan's tested prompts)
@@ -531,7 +546,7 @@ public struct ProductionLanguageModule: CommandModule {
         case .quickQuestion: .plainText(maximumCharacters: 8_000)
         case .translation: .init(shape: .numberedTranslations, maximumCharacters: 4_000)
         case .slug: .init(shape: .urlSlug, maximumCharacters: 400)
-        case .stance: .init(shape: .stancePositions, maximumCharacters: 8_000)
+        case .stance: .init(shape: .stanceConsiderationsV2, maximumCharacters: 8_000)
         case .structure, .expand, .meaning: .plainText(maximumCharacters: 12_000)
         }
     }
@@ -645,7 +660,7 @@ public actor LanguageExecutionHandle: RunExecutionHandle {
             return .succeeded(ModuleResult(
                 summary: workflow.summary,
                 allowedActions: workflow.resultActions,
-                fullText: workflow.finalize(finalText),
+                fullText: workflow.finalize(finalText, sourceText: request.input?.payloadText),
                 modelRecord: executionRecord
             ))
         } catch let error as ModelBrokerError {

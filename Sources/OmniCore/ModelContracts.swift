@@ -250,7 +250,7 @@ public enum ModelOutputDiscipline {
     /// shared clause (whose "return one result" would contradict it). Every
     /// other prompt keeps `instruction` unchanged.
     public static let stance = """
-    Output discipline: return one JSON object only, with no Markdown, code fence, preamble or trailing text, in exactly this shape: {"positions":[{"title":"…","approach":"…","kind":"accept|decline|other"}],"noticed":[{"type":"…","quote":"…","note":"…"}]}. No draft, no meta-commentary, no questions back.
+    Output discipline: return one JSON object only, with no Markdown, code fence, preamble or trailing text. The ordinary result has this shape: {"schemaVersion":2,"positions":[{"title":"…","approach":"…","kind":"accept|decline|other"}],"considerations":[]}. Return two to four positions. Only if an optional handling instruction passes every condition above, add an object with exactly the keys "instruction" and "quote" to considerations; zero to six are allowed. Empty considerations is complete and preferred to padding. No other keys, no draft, no meta-commentary, no questions back.
     """
 }
 
@@ -266,6 +266,8 @@ public enum ModelOutputShape: String, Codable, Sendable, Equatable {
     /// `/stance`: a JSON object of two to four positions and up to six
     /// noticed items (`StanceResult.parse`). Amendment 1.4.0.
     case stancePositions
+    /// Versioned `/stance` result; distinct shape retires old qualification.
+    case stanceConsiderationsV2
     /// `/find` in words (D2): a JSON object of a filter line and a terms
     /// string, nothing else (`FindQueryReply.parse`). Amendment 1.5.0.
     case findQuery
@@ -274,6 +276,9 @@ public enum ModelOutputShape: String, Codable, Sendable, Equatable {
     public var requestsJSONObject: Bool {
         switch self {
         case .jsonObject, .stancePositions, .findQuery: true
+        // Prompted JSON is parsed and grounded locally; transport JSON mode can
+        // exhaust reasoning budgets before producing the stance answer.
+        case .stanceConsiderationsV2: false
         case .plainText, .numberedTranslations, .urlSlug: false
         }
     }

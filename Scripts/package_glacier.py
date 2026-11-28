@@ -395,6 +395,7 @@ def package(*, debug: bool, without_pronunciation: bool) -> Path:
         (resources / "SOURCE_RECEIPT.json").write_text(
             json.dumps(source_link, indent=2, sort_keys=True) + "\n"
         )
+        location_purpose = "Weather can use your location when you open it. You can enter a place instead."
         info: dict[str, object] = {
             "CFBundleIdentifier": "local.Glacier.Development",
             "CFBundleName": "Glacier",
@@ -408,7 +409,8 @@ def package(*, debug: bool, without_pronunciation: bool) -> Path:
             "LSUIElement": True,
             "NSPrincipalClass": "NSApplication",
             "NSAppleEventsUsageDescription": "Glacier uses Finder and your chosen terminal when you invoke their commands.",
-            "NSLocationWhenInUseUsageDescription": "Weather can use your location when you open it. You can enter a place instead.",
+            "NSLocationUsageDescription": location_purpose,
+            "NSLocationWhenInUseUsageDescription": location_purpose,
         }
         (contents / "Info.plist").write_bytes(plistlib.dumps(info))
         # Sign leaf Mach-O files and resource bundles before the outer app.

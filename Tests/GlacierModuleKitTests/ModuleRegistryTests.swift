@@ -6,9 +6,10 @@ import Testing
 @Test func builtInCatalogueCoversToolsAndExcludesZoxide() {
     let registry = ModuleRegistry.builtIn
     let tools = registry.descriptors.filter { $0.kind == .ephemeralTool }
-    #expect(tools.count == 14)
+    #expect(tools.count == 15)
     #expect(Set(tools.compactMap { $0.typedAliases.first }) ==
-            Set(["qq", "tr", "ln", "pr", "ex", "rc", "em", "st", "ra", "mp", "ch", "we", "qr", "rx"]))
+            Set(["qq", "tr", "ln", "pr", "ex", "rc", "em", "st", "ra", "mp", "ch", "we", "qr", "rx", "pa"]))
+    #expect(registry.resolveSlash("/paper", settings: .init()).actionID == "tool.paper")
     #expect(registry.resolveTyped("cl", settings: .init()).actionID == "clipboard.history")
     #expect(registry.descriptor(for: "native.jump-to-root") != nil)
     #expect(registry.descriptor(for: "rail.switch") == nil)

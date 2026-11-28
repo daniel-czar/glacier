@@ -54,7 +54,8 @@ public enum OmniCommandShape: Equatable, Sendable {
         case .modelBacked:
             // The policy row's output shape is the one source: a command
             // whose result is options is never a text to copy.
-            return ModelProviderPolicy.v6.command(named: moduleID)?.outputShape == .stancePositions ? .optionsResult : .textResult
+            let shape = ModelProviderPolicy.v6.command(named: moduleID)?.outputShape
+            return shape == .stancePositions || shape == .stanceConsiderationsV2 ? .optionsResult : .textResult
         case .settings, .policy: return .settings
         case .deterministicLocal:
             let capabilities = Set(command.capabilities)

@@ -84,7 +84,7 @@ public enum OmniPadVocabulary {
         case "/qq": "Answers a quick question directly and says when it is unsure."
         case "/translate": "Detects the source and translates into English unless a target is given. Keeps code, names and numbers."
         case "/slug": "Turns the text into a short lowercase hyphenated URL slug."
-        case "/stance": "Reads the material and offers three or four positions you could take, plus things it noticed. Picking a position can start the draft."
+        case "/stance": "Reads the material and offers response or approach choices, with optional source-supported instructions to handle in the next step. Picking a position can start the draft."
         case "/structure": "Orders rambling thoughts into structured prose and names what they circle."
         case "/expand": "Expands one idea through a lens, a paragraph or two. Bare /expand lists the five lenses first; nothing runs until you pick."
         case "/meaning": "Pins down what a term means at its core, then lists nearby terms and how each differs."
@@ -466,6 +466,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
     public var onWeatherRequested: ((String) -> Void)?
     public var onQRRequested: ((String) -> Void)?
     public var onRegexRequested: ((String) -> Void)?
+    public var onPaperRequested: ((String) -> Void)?
     /// The abbreviation registry (quick-launch §1). Empty, or without a handler, Tab and
     /// the hints keep their ordinary meaning.
     public var quickLaunchTools: [OmniQuickLaunch] = [] { didSet { if isViewLoaded { renderVisibleText() } } }
@@ -484,6 +485,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
     public var onClipboardRequested: ((String) -> Void)?
     public var onCalculatorCopy: ((String) -> Void)?
     public var onAnnotationsChanged: (([OmniTextAnnotation]) -> Void)?
+    public var onTextChanged: ((String) -> Void)?
     public var annotations: [OmniTextAnnotation] { editor.annotations }
     public var onEscape: (() -> Void)?
     public var onOpenSettings: ((Bool) -> Void)?
@@ -563,6 +565,11 @@ public struct OmniPadFooterState: Equatable, Sendable {
     public var onPickerAction: ((String, Int, OmniPickerAction) -> Void)?
     public internal(set) var tickedNoticed: Set<Int> = []
     var optionsView: NSView?
+    var optionsScrollView: NSScrollView?
+    var optionsContentHeight: CGFloat = 0
+    /// Test seam for a compact display; production uses the screen's visible height.
+    var optionsViewportHeightLimit: CGFloat?
+    var pendingOptionPickRunID: String?
     var optionRows: [OmniOptionRow] = []
     var noticedRows: [OmniNoticedRow] = []
     var offerRowView: OmniOfferRow?
@@ -819,6 +826,12 @@ public struct OmniPadFooterState: Equatable, Sendable {
 
     public override func viewDidLayout() {
         super.viewDidLayout()
+        if let optionsView, abs(optionsView.frame.width - max(1, view.bounds.width - 16)) > 1 {
+            // Option-row heights are measured for their text width. Rebuild
+            // both rows and heights when the panel width changes.
+            rebuildOptions()
+            return
+        }
         layoutPad(width: view.bounds.width)
     }
 
@@ -1063,6 +1076,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
         if isCompletionVisible { showCompletionMenu() }
         updatingTextPresentation = false
         annotationUI.changed()
+        onTextChanged?(editor.string)
     }
 
     public func setAnnotations(_ notes: [OmniTextAnnotation]) {
@@ -1144,7 +1158,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
               OmniMapRoute.query(in: editor.string) == nil,
               OmniWeatherRoute.query(in: editor.string) == nil,
               OmniQRRoute.payload(in: editor.string) == nil,
-              OmniRegexRoute.input(in: editor.string) == nil else { return }
+              OmniRegexRoute.input(in: editor.string) == nil,
+              OmniPaperRoute.query(in: editor.string) == nil else { return }
         applyingRewrite = true
         defer { applyingRewrite = false }
         for _ in 0..<16 {
@@ -1313,6 +1328,14 @@ public struct OmniPadFooterState: Equatable, Sendable {
             onQRRequested?(payload)
             return true
         }
+        if let query = OmniPaperRoute.query(in: editor.string) {
+            guard isActionAvailable("tool.paper") else { showTransientNotice("Paper is disabled in Settings."); return true }
+            guard !localToolRequestSubmitted else { return true }
+            localToolRequestSubmitted = true
+            annotationUI.closeAll()
+            onPaperRequested?(query)
+            return true
+        }
         if let input = OmniRegexRoute.input(in: editor.string) {
             guard isActionAvailable("tool.regex") else { showTransientNotice("Regex is disabled in Settings."); return true }
             guard !localToolRequestSubmitted else { return true }
@@ -1435,6 +1458,11 @@ public struct OmniPadFooterState: Equatable, Sendable {
         }
         if OmniQRRoute.payload(in: editor.string) != nil,
            before.drop(while: \.isWhitespace).count > OmniQRRoute.token.count {
+            dismissCompletion()
+            return
+        }
+        if OmniPaperRoute.query(in: editor.string) != nil,
+           before.drop(while: \.isWhitespace).count > OmniPaperRoute.token.count {
             dismissCompletion()
             return
         }
@@ -1582,6 +1610,18 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 help: OmniCommandHelp(token: OmniQRRoute.token, kind: "Tool · opens native panel",
                     body: "Draws a QR code locally from literal text, a link or wifi:NAME,password.",
                     usage: ["/qr https://example.com", "/qr (opens empty)"])
+            ))
+            items.sort { $0.choice.canonicalText < $1.choice.canonicalText }
+        }
+        if OmniPaperRoute.token.hasPrefix(prefix), OmniPaperRoute.token != prefix,
+           isActionAvailable("tool.paper") {
+            items.append(OmniCompletionItem(
+                choice: OmniReferenceChoice(id: OmniPaperRoute.token, canonicalText: OmniPaperRoute.token,
+                                            label: "Find a paper and copy its citation"),
+                role: .primary,
+                help: OmniCommandHelp(token: OmniPaperRoute.token, kind: "Tool · opens native panel",
+                    body: "Look up a paper by author and year, title words, DOI, or arXiv identifier.",
+                    usage: ["/paper diamond 1965", "/paper 10.48550/arXiv.1706.03762"])
             ))
             items.sort { $0.choice.canonicalText < $1.choice.canonicalText }
         }
@@ -1994,6 +2034,10 @@ public struct OmniPadFooterState: Equatable, Sendable {
         chooserRows = []
         optionsView?.removeFromSuperview()
         optionsView = nil
+        optionsScrollView?.removeFromSuperview()
+        optionsScrollView = nil
+        optionsContentHeight = 0
+        pendingOptionPickRunID = nil
         optionRows = []
         noticedRows = []
         pickerView?.removeFromSuperview()
@@ -2059,6 +2103,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
             || (typed.hasPrefix("/q") && OmniQRRoute.token.hasPrefix(typed))
             || OmniRegexRoute.input(in: editor.string) != nil
             || (typed.hasPrefix("/re") && OmniRegexRoute.token.hasPrefix(typed))
+            || OmniPaperRoute.query(in: typed) != nil
+            || (typed.hasPrefix("/pa") && OmniPaperRoute.token.hasPrefix(typed))
             || OmniPronunciationRoute.term(in: typed) != nil
             || (typed.hasPrefix("/pr") && OmniPronunciationRoute.token.hasPrefix(typed))
             || OmniExpressRoute.text(in: typed) != nil
@@ -2089,7 +2135,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
             || OmniMapRoute.query(in: editor.string) != nil
             || OmniWeatherRoute.query(in: editor.string) != nil
             || OmniQRRoute.payload(in: editor.string) != nil
-            || OmniRegexRoute.input(in: editor.string) != nil {
+            || OmniRegexRoute.input(in: editor.string) != nil
+            || OmniPaperRoute.query(in: editor.string) != nil {
             // Do not paint slash-looking term words as commands or unknowns.
             let text = editor.string
             let styled = NSMutableAttributedString(string: text, attributes: [
@@ -2102,6 +2149,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 : OmniWeatherRoute.query(in: text) != nil ? OmniWeatherRoute.token
                 : OmniQRRoute.payload(in: text) != nil ? OmniQRRoute.token
                 : OmniRegexRoute.input(in: text) != nil ? OmniRegexRoute.token
+                : OmniPaperRoute.query(in: text) != nil ? OmniPaperRoute.token
                 : OmniExpressRoute.text(in: text) != nil ? OmniExpressRoute.token : OmniPronunciationRoute.token
             let tokenRange = (text as NSString).range(of: token)
             styled.addAttributes([
@@ -2158,6 +2206,14 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("QR · opens native panel"),
                     keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true)
             }
+            if OmniPaperRoute.query(in: editor.string) != nil {
+                guard isActionAvailable("tool.paper") else {
+                    return OmniPadFooterState(routeLine: .attention("Paper is disabled in Settings."),
+                        keyHints: OmniPadKeyHint.dismissOnly, runEnabled: false, submits: false)
+                }
+                return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("Paper · opens native panel"),
+                    keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true)
+            }
             if OmniRegexRoute.input(in: editor.string) != nil, isActionAvailable("tool.regex") {
                 return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("Regex · opens native panel"),
                     keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true)
@@ -2202,6 +2258,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniWeatherRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniQRRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniRegexRoute.token })
+                || completionItems.contains(where: { $0.choice.canonicalText == OmniPaperRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniCharactersRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniPronunciationRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniExpressRoute.token })
@@ -2279,6 +2336,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 : OmniWeatherRoute.query(in: editor.string) != nil ? "Open Weather"
                 : OmniQRRoute.payload(in: editor.string) != nil ? "Open QR"
                 : OmniRegexRoute.input(in: editor.string) != nil ? "Open Regex"
+                : OmniPaperRoute.query(in: editor.string) != nil ? "Open Paper"
                 : localFooter != nil ? "Copy calculation and close"
                 : OmniRecallRoute.intent(in: editor.string) != nil ? "Open Recall"
                 : OmniRatioRoute.query(in: editor.string) != nil ? "Open Ratio" : OmniPronunciationRoute.term(in: editor.string) != nil
@@ -2576,6 +2634,19 @@ public struct OmniPadFooterState: Equatable, Sendable {
             }
         }
 
+        if optionsScrollView != nil {
+            let screenFrame = view.window?.screen?.visibleFrame ?? NSScreen.main?.visibleFrame
+            let visibleScreenHeight = screenFrame?.height ?? 700
+            // The panel is anchored near the top of its current position;
+            // only the distance from that top to the display's bottom is
+            // usable without pushing the footer offscreen.
+            let usableBelowPanelTop = view.window.flatMap { window in
+                screenFrame.map { max(1, window.frame.maxY - $0.minY) }
+            } ?? visibleScreenHeight
+            let fixedHeight = padHeight - bodyHeight
+            let available = max(1, min(visibleScreenHeight, usableBelowPanelTop) - fixedHeight)
+            bodyHeight = min(optionsContentHeight, available, optionsViewportHeightLimit ?? .greatestFiniteMagnitude)
+        }
         let total = padHeight
         if view.frame.size.height != total {
             view.frame.size.height = total
@@ -2600,7 +2671,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
         submittedRequestScrollView?.frame = NSRect(x: 16, y: footer + bodyHeight, width: contentWidth, height: editorHeight)
         submittedRequestView.frame = NSRect(x: 0, y: 0, width: contentWidth, height: editorHeight)
         chooserView?.frame = NSRect(x: 0, y: footer, width: width, height: bodyHeight)
-        optionsView?.frame = NSRect(x: 0, y: footer, width: width, height: bodyHeight)
+        optionsScrollView?.frame = NSRect(x: 0, y: footer, width: width, height: bodyHeight)
         pickerView?.frame = NSRect(x: 0, y: footer, width: width, height: bodyHeight)
         offerRowView?.frame = NSRect(x: 12, y: footer + 4, width: width - 24, height: OmniOfferRow.rowHeight)
         workingView?.frame = NSRect(x: 0, y: footer, width: width, height: bodyHeight)

@@ -69,12 +69,127 @@ private final class RemoteServicesToggle: @unchecked Sendable {
 @MainActor private final class WeatherLocationGate: OmniWeatherLocationProviding {
     private var pending: CheckedContinuation<WeatherPlace, any Error>?
     var started = false
+    var authorizationPending = false
+    var authorizationFocusTransition = false
+    func acknowledgeAuthorizationFocus() { authorizationFocusTransition = false }
     func locate() async throws -> WeatherPlace {
         started = true
+        authorizationPending = true
+        authorizationFocusTransition = true
         return try await withCheckedThrowingContinuation { pending = $0 }
     }
-    func complete(_ place: WeatherPlace) { pending?.resume(returning: place); pending = nil }
-    func cancel() { pending?.resume(throwing: CancellationError()); pending = nil }
+    func complete(_ place: WeatherPlace) { authorizationPending = false; pending?.resume(returning: place); pending = nil }
+    func deny() {
+        authorizationPending = false
+        pending?.resume(throwing: WeatherLocationFailure.denied)
+        pending = nil
+    }
+    func cancel() { pending?.resume(throwing: CancellationError()); pending = nil; authorizationFocusTransition = false }
+}
+
+@Test @MainActor
+func weatherPermissionPromptKeepsPanelUntilAuthorizationSettles() async throws {
+    _ = NSApplication.shared
+    let location = WeatherLocationGate()
+    let session = OmniWeatherSession(location: location, debounce: .zero,
+        geocode: { _, _ in [] }, forecast: { weatherTestReading($0) })
+    let window = OmniWeatherWindowController(session: session, presentsInterface: false)
+    window.show()
+    await waitWeather { location.started }
+    let panel = try #require(window.panel as? OmniEphemeralPanel)
+    panel.onFocusLost?()
+    #expect(session.isOpen)
+    location.authorizationPending = false
+    location.complete(weatherTestPlace(current: true))
+    await waitWeather { session.reading != nil }
+    #expect(session.copyText != nil)
+    panel.onFocusLost?()
+    #expect(session.isOpen)
+    window.applicationActivated(bundleIdentifier: Bundle.main.bundleIdentifier,
+                                processIdentifier: ProcessInfo.processInfo.processIdentifier)
+    panel.onFocusLost?()
+    #expect(!session.isOpen)
+}
+
+@Test @MainActor
+func weatherDeniedBeforeDelayedFocusLossWaitsForActualKeyReturn() async throws {
+    _ = NSApplication.shared
+    let location = WeatherLocationGate()
+    let session = OmniWeatherSession(location: location, debounce: .zero,
+        geocode: { _, _ in [] }, forecast: { weatherTestReading($0) })
+    let window = OmniWeatherWindowController(session: session, presentsInterface: false, focusIsBack: { _ in true })
+    window.show()
+    await waitWeather { location.started }
+    let panel = try #require(window.panel as? OmniEphemeralPanel)
+    // A queued initial key notification is not evidence of returning from consent.
+    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+    await Task.yield()
+    location.deny()
+    await waitWeather { session.locationDenied }
+    #expect(session.isProtectingAuthorizationFocus)
+    panel.onFocusLost?()
+    #expect(session.isOpen)
+    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: panel)
+    await waitWeather { !session.isProtectingAuthorizationFocus }
+    panel.onFocusLost?()
+    #expect(!session.isOpen)
+}
+
+@Test @MainActor
+func weatherAuthorizationCallbackAfterFocusReturnClearsGuard() async throws {
+    _ = NSApplication.shared
+    let location = WeatherLocationGate()
+    let session = OmniWeatherSession(location: location, debounce: .zero,
+        geocode: { _, _ in [] }, forecast: { weatherTestReading($0) })
+    let window = OmniWeatherWindowController(session: session, presentsInterface: false, focusIsBack: { _ in true })
+    window.show()
+    await waitWeather { location.started }
+    let panel = try #require(window.panel as? OmniEphemeralPanel)
+    panel.onFocusLost?()
+    #expect(session.isOpen && session.isAwaitingLocationAuthorization)
+    window.applicationActivated(bundleIdentifier: Bundle.main.bundleIdentifier,
+                                processIdentifier: ProcessInfo.processInfo.processIdentifier)
+    #expect(session.isProtectingAuthorizationFocus)
+    location.deny()
+    await waitWeather { session.locationDenied }
+    #expect(!session.isProtectingAuthorizationFocus)
+    panel.onFocusLost?()
+    #expect(!session.isOpen)
+}
+
+@Test(arguments: [false, true]) @MainActor
+func weatherConsentClosesWhenAnotherGlacierWindowTakesKey(authorizationSettlesFirst: Bool) async throws {
+    _ = NSApplication.shared
+    let location = WeatherLocationGate()
+    let session = OmniWeatherSession(location: location, debounce: .zero,
+        geocode: { _, _ in [] }, forecast: { weatherTestReading($0) })
+    let window = OmniWeatherWindowController(session: session, presentsInterface: false, focusIsBack: { _ in false })
+    defer { window.dismiss() }
+    window.show()
+    await waitWeather { location.started }
+    let panel = try #require(window.panel as? OmniEphemeralPanel)
+    panel.onFocusLost?()
+    if authorizationSettlesFirst {
+        location.deny()
+        await waitWeather { session.locationDenied }
+    }
+    window.applicationActivated(bundleIdentifier: Bundle.main.bundleIdentifier,
+                                processIdentifier: ProcessInfo.processInfo.processIdentifier)
+    #expect(session.isProtectingAuthorizationFocus)
+
+    let otherWindow = NSPanel()
+    NotificationCenter.default.post(name: NSWindow.didBecomeKeyNotification, object: otherWindow)
+    #expect(!session.isOpen)
+    #expect(!session.isProtectingAuthorizationFocus)
+}
+
+@Test @MainActor
+func weatherWithoutBundleConsentMetadataFallsBackToTypedPlace() async throws {
+    try #require(Bundle.main.object(forInfoDictionaryKey: "NSLocationWhenInUseUsageDescription") == nil)
+    let location = OmniWeatherLocation()
+    await #expect(throws: WeatherLocationFailure.self) { try await location.locate() }
+    #expect(!location.authorizationPending)
+    #expect(!location.authorizationFocusTransition)
 }
 
 @MainActor private func waitWeather(_ predicate: () -> Bool) async {

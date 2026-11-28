@@ -47,16 +47,15 @@ public extension ModelProviderPolicy {
                 fallbackProfileIDs: [],
                 offlineProfileIDs: [ProviderRuntimeCatalog.localFastProfileID]
             ),
-            // Amendment 1.4.0: `/stance` defaults to the careful profile (the H7
-            // comparison saw the fast one reverse roles in an incoming reply);
-            // automatic routing still needs recorded qualification (C67).
+            // The versioned stance result uses a dedicated high-reasoning
+            // profile. Automatic routing requires matching qualification.
             .init(
                 commandID: "decide.stance",
-                primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasCarefulProfileID],
+                primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasStanceProfileID],
                 fallbackProfileIDs: [ProviderRuntimeCatalog.openRouterGPTOSSProfileID, ProviderRuntimeCatalog.localFastProfileID],
                 offlineProfileIDs: [ProviderRuntimeCatalog.localFastProfileID],
                 requiredCapabilities: [.structuredJSONObject],
-                outputShape: .stancePositions
+                outputShape: .stanceConsiderationsV2
             ),
             // Milestone 3 transforms: routine text results on the fast profile.
             .init(
@@ -97,6 +96,14 @@ public extension ModelProviderPolicy {
             ),
             .init(
                 commandID: "emoji.suggest",
+                primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasFastProfileID],
+                fallbackProfileIDs: [],
+                offlineProfileIDs: [],
+                requiredCapabilities: [.structuredJSONObject],
+                outputShape: .jsonObject
+            ),
+            .init(
+                commandID: "paper.search",
                 primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasFastProfileID],
                 fallbackProfileIDs: [],
                 offlineProfileIDs: [],
@@ -152,6 +159,8 @@ public enum ProviderRuntimeCatalog {
     public static let localConnectionID = "local-ollama"
 
     public static let cerebrasFastProfileID = "cerebras-fast"
+    /// Qwen high-reasoning profile for stance and its linked drafts.
+    public static let cerebrasStanceProfileID = "cerebras-stance"
     /// High-reasoning Qwen profile for deliberate email and message drafting.
     public static let cerebrasDraftProfileID = "cerebras-draft"
     /// Qwen 3.8 27B with low reasoning: the live translation tool (Hyper+L)
@@ -216,7 +225,11 @@ public enum ProviderRuntimeCatalog {
 
     public static func displayLabel(profileID: String, connectionID: String, modelSelector: String, options: ModelGenerationOptions) -> String {
         let label = displayLabel(connectionID: connectionID, modelSelector: modelSelector, options: options)
-        return profileID == cerebrasDraftProfileID ? label + " drafting" : label
+        switch profileID {
+        case cerebrasDraftProfileID: return label + " drafting"
+        case cerebrasStanceProfileID: return label + " stance"
+        default: return label
+        }
     }
 
     /// Command-set amendment 1.2.0 added `title.slug` (`/slug`) as a routine
@@ -226,7 +239,7 @@ public enum ProviderRuntimeCatalog {
     /// binding, so no evidence moves). Amendment 1.5.0 adds `find.indexed`,
     /// the `/find` in words tier. The ephemeral Recall and Emoji tools add
     /// `recall.command` and `emoji.suggest`, both cerebras-fast only.
-    public static let routineCommandIDs: Set<String> = ["answer.quick", "translate", "title.slug", "draft.email", "draft.message", "decide.stance", "think.structure", "think.expand", "think.meaning", "find.indexed", "recall.command", "emoji.suggest", "express.alternatives"]
+    public static let routineCommandIDs: Set<String> = ["answer.quick", "translate", "title.slug", "draft.email", "draft.message", "decide.stance", "think.structure", "think.expand", "think.meaning", "find.indexed", "recall.command", "emoji.suggest", "paper.search", "express.alternatives"]
     public static let allModelCommandIDs: Set<String> = routineCommandIDs.union(["map.draw", "regex.write", "tier2.proposal"])
 
     public static let connections: [ModelConnectionProfile] = [
@@ -321,6 +334,14 @@ public enum ProviderRuntimeCatalog {
             options: .init(reasoning: .low, maximumOutputTokens: 2_400, temperature: 0.25),
             capabilities: [.plainText, .structuredJSONObject, .reasoningLevel, .outputTokenLimit, .temperature],
             eligibleCommandIDs: ["translate", "express.alternatives"]
+        ),
+        .init(
+            id: cerebrasStanceProfileID,
+            connectionID: cerebrasConnectionID,
+            modelSelector: "qwen-3.8-27b",
+            options: .init(reasoning: .high, maximumOutputTokens: 16_384, temperature: 0.1),
+            capabilities: [.plainText, .structuredJSONObject, .reasoningLevel, .outputTokenLimit, .temperature],
+            eligibleCommandIDs: ["decide.stance", "draft.email", "draft.message"]
         ),
         .init(
             id: cerebrasDraftProfileID,

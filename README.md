@@ -29,9 +29,10 @@ Bring a message into the command pad, ask for a reply, then use Express to explo
 | Turn an idea into something you can see | Map's seven diagram forms and Concept Lens; copy image and text together |
 | Work out dimensions, dates or a quick calculation | Ratio, Span and Calculator, on your Mac |
 | Make a QR code or find a symbol | QR, Characters and Emoji, without an AI key |
+| Find a paper and copy its citation | Paper searches OpenAlex and Crossref and copies a citation, DOI, or BibTeX |
 | Keep useful text within reach | Optional clipboard history, Collect and stash |
 
-Local tools do not need an account or an AI connection. Model-powered tools use **your chosen provider and model**: Cerebras, OpenRouter, OpenAI, Anthropic or Ollama. Provider charges are separate; ChatGPT and Claude subscriptions are not API access. Weather and pronunciation can contact their own services—“without AI” does not always mean offline.
+Local tools do not need an account or an AI connection. Model-powered tools use **your chosen provider and model**: Cerebras, OpenRouter, OpenAI, Anthropic or Ollama. Provider charges are separate; ChatGPT and Claude subscriptions are not API access. Weather, pronunciation and Paper can contact their own services.
 
 ## Try it locally
 
@@ -73,6 +74,7 @@ Type `/` to browse commands. Start with local tools, then add a provider when yo
 | `/ratio` | Open the proportions and dimensions tool | Local |
 | `/qr https://example.com` | Make a QR code to copy or export | Local |
 | `/char U+2191` | Browse characters and copy a symbol | Local |
+| `/paper Cleveland McGill 1984 graphical perception` | Find a registry record and copy its citation | OpenAlex and Crossref |
 | `/map compare walking, cycling and taking the train` | Generate a visual comparison | Your model provider |
 | `/express Could we move our meeting to Thursday?` | Explore alternative wording | Your model provider |
 

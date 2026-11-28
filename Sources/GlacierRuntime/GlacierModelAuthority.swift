@@ -4,6 +4,7 @@ import OmniModels
 
 /// Rechecks current module policy for durable rewrites/proposals as well as fresh submissions.
 struct GlacierModelAuthority: ModelGenerating {
+    @TaskLocal static var paperSearchLease: RuntimeSnapshot.ModelLease?
     let broker: any ModelGenerating
     let state: RuntimeSnapshot
     func execute(_ request: ModelGenerationRequest) async throws -> ModelBrokerResult {
@@ -12,7 +13,11 @@ struct GlacierModelAuthority: ModelGenerating {
         }
         let lease = state.modelLease(request.commandID)
         try Task.checkCancellation()
-        let result = try await broker.execute(request)
+        let result = if request.commandID == "paper.search" {
+            try await Self.$paperSearchLease.withValue(lease) { try await broker.execute(request) }
+        } else {
+            try await broker.execute(request)
+        }
         guard state.modelLease(request.commandID) == lease, state.permitsModel(request.commandID) else { throw CancellationError() }
         try Task.checkCancellation()
         return result

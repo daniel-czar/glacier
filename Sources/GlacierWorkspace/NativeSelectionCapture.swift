@@ -285,6 +285,11 @@ public struct SystemOmniSelectionSnapshotProvider: OmniSelectionSnapshotProvider
 
         let isSafari = bundleIdentifier == "com.apple.Safari"
             || bundleIdentifier == "com.apple.SafariTechnologyPreview"
+        // Mail renders received messages in WebKit. Its WebArea can expose a
+        // selection through text markers while ordinary selected text is empty
+        // or unsupported, just as Safari's WebArea can. Keep Mail's marker
+        // fallback scoped to that focused document element.
+        let usesWebKitMarkers = isSafari || (bundleIdentifier == "com.apple.mail" && role == "AXWebArea")
 
         let (selectedResult, selectedValue) = reads.attribute(focused, kAXSelectedTextAttribute as CFString)
         if selectedResult == .success {
@@ -294,7 +299,7 @@ public struct SystemOmniSelectionSnapshotProvider: OmniSelectionSnapshotProvider
             // A WebArea can expose a document selection through text markers
             // even when its ordinary selected-text answer is empty. A native
             // text control's empty answer remains authoritative.
-            if selected.isEmpty && isSafari && role == "AXWebArea" {
+            if selected.isEmpty && usesWebKitMarkers && role == "AXWebArea" {
                 return markerSelectionPreservingEmpty(from: focused, maximumTextLength: maximumTextLength, reads: reads)
             }
             return selectionResult(for: selected, maximumTextLength: maximumTextLength)
@@ -307,7 +312,7 @@ public struct SystemOmniSelectionSnapshotProvider: OmniSelectionSnapshotProvider
         // obtain the selected range first and ask AX for that range only. This
         // never falls back to the pasteboard or synthesizes a copy command.
         let ranged = selectedTextUsingRange(from: focused, maximumTextLength: maximumTextLength, reads: reads)
-        guard isSafari else { return ranged }
+        guard usesWebKitMarkers else { return ranged }
         switch ranged {
         case .unavailable(.sourceUnsupported):
             return selectedTextUsingMarker(from: focused, maximumTextLength: maximumTextLength, reads: reads)

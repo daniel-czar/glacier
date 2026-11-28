@@ -357,6 +357,8 @@ public struct ModelBroker: Sendable {
             return URLSlug.isValid(slug)
         case .stancePositions:
             return StanceResult.parse(text) != nil
+        case .stanceConsiderationsV2:
+            return StanceResult.parseV2(text) != nil
         case .findQuery:
             return FindQueryReply.parse(text) != nil
         }

@@ -37,6 +37,8 @@ public enum GlacierWorkspaceError: Error {
     case providerRuntimeUnavailable
 }
 
+public typealias GlacierPaperRegistry = @Sendable (String?) -> (any PaperRegistry)?
+
 public struct GlacierWorkspaceEnvironment: Sendable {
     public let configuration: GlacierWorkspaceConfiguration
     public let store: OmniRunStore
@@ -54,6 +56,8 @@ public struct GlacierWorkspaceEnvironment: Sendable {
     /// Returns a label only for an action whose global binding registered.
     public let shortcutLabel: @Sendable (String) -> String?
     public let remoteServicesEnabled: @Sendable () -> Bool
+    public let paperOnlineEnabled: @Sendable () -> Bool
+    public let makePaperRegistry: @Sendable () -> GlacierPaperRegistry
     public let isInstalled: Bool
     public let ownsStatusItem: Bool
     public let usesSampleReplies: Bool
@@ -71,6 +75,8 @@ public struct GlacierWorkspaceEnvironment: Sendable {
                 automaticRequestsEnabled: @escaping @Sendable (String) -> Bool = { _ in true },
                 shortcutLabel: @escaping @Sendable (String) -> String? = { _ in nil },
                 remoteServicesEnabled: @escaping @Sendable () -> Bool = { true },
+                paperOnlineEnabled: @escaping @Sendable () -> Bool = { false },
+                makePaperRegistry: @escaping @Sendable () -> GlacierPaperRegistry = { { _ in nil } },
                 recallEnvironment: @escaping @Sendable () -> RecallEnvironment = {
                     let version = ProcessInfo.processInfo.operatingSystemVersion
                     return RecallEnvironment(macOSVersion: "\(version.majorVersion).\(version.minorVersion).\(version.patchVersion)",
@@ -90,6 +96,8 @@ public struct GlacierWorkspaceEnvironment: Sendable {
         self.automaticRequestsEnabled = automaticRequestsEnabled
         self.shortcutLabel = shortcutLabel
         self.remoteServicesEnabled = remoteServicesEnabled
+        self.paperOnlineEnabled = paperOnlineEnabled
+        self.makePaperRegistry = makePaperRegistry
         self.recallEnvironment = recallEnvironment
         self.isInstalled = isInstalled
         self.ownsStatusItem = ownsStatusItem

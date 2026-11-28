@@ -1,12 +1,15 @@
+import AppKit
 import Foundation
 import GlacierConfiguration
 import GlacierConnections
 import GlacierRuntime
+import HyperOverlayRuntime
 import OmniAdapters
 import OmniCore
 import OmniModels
 import OmniRun
 import Testing
+@testable import GlacierWorkspace
 
 private final class ForbiddenSecrets: SecretStore, @unchecked Sendable {
     private let lock = NSLock()
@@ -23,13 +26,17 @@ private final class ForbiddenSecrets: SecretStore, @unchecked Sendable {
 private actor PolicyNetwork: ConnectionNetworkTransport {
     private var posts: [URLRequest] = []
     private var probes: [URLRequest] = []
+    private let scriptedReplies: [String]
     private let holdPost: Int?
     private var secondStarted: CheckedContinuation<Void, Never>?
     private var secondResult: CheckedContinuation<ModelHTTPExchange, Never>?
     private var secondReturned = false
     private var returnedWaiter: CheckedContinuation<Void, Never>?
 
-    init(holdPost: Int? = nil) { self.holdPost = holdPost }
+    init(holdPost: Int? = nil, scriptedReplies: [String] = []) {
+        self.holdPost = holdPost
+        self.scriptedReplies = scriptedReplies
+    }
 
     func exchange(_ request: URLRequest) async throws -> ModelHTTPExchange {
         guard let url = request.url, url.host == "127.0.0.1" || url.host == "localhost" else {
@@ -53,7 +60,8 @@ private actor PolicyNetwork: ConnectionNetworkTransport {
             returnedWaiter = nil
             return response
         }
-        return Self.reply("First local draft")
+        let index = posts.count - 1
+        return Self.reply(scriptedReplies.indices.contains(index) ? scriptedReplies[index] : "First local draft")
     }
 
     func stream(_ request: URLRequest) async throws -> ModelHTTPByteStream {
@@ -78,6 +86,13 @@ private actor PolicyNetwork: ConnectionNetworkTransport {
     var postCount: Int { posts.count }
     var probeCount: Int { probes.count }
     var postHosts: [String?] { posts.map { $0.url?.host } }
+    var prompts: [String] {
+        posts.compactMap { request in
+            guard let body = request.httpBody,
+                  let fields = try? JSONSerialization.jsonObject(with: body) as? [String: Any] else { return nil }
+            return fields["prompt"] as? String
+        }
+    }
 
     private static func reply(_ text: String) -> ModelHTTPExchange {
         let object: [String: Any] = ["model": "qwen3:8b", "response": text,
@@ -152,6 +167,71 @@ private func policyComposition(network: PolicyNetwork, secrets: ForbiddenSecrets
     let versions = try await composition.service.resultVersions(runID: id)
     #expect(versions.count == 1)
     #expect(versions.first?.resultText == "First local draft")
+}
+
+@Test(arguments: [false, true], [false, true]) @MainActor
+func stancePickUsesSavedRouteForDraftAndFidelityReview(editFirst: Bool, typeLeadingCommand: Bool) async throws {
+    _ = NSApplication.shared
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("glacier-stance-policy-\(UUID())").resolvingSymlinksInPath()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let instruction = "Address the work without echoing the criticism"
+    let source = "Could you review the figures? Lewis made a mess. I’ll forward your reply. — Mira"
+    let result = StanceResult(positions: [
+        .init(title: "Review the figures", approach: "Accept the request.", kind: .accept),
+        .init(title: "Decline the review", approach: "Decline without an invented reason.", kind: .decline)
+    ], considerations: [
+        .init(instruction: instruction, quote: "Lewis made a mess"),
+        .init(instruction: "Mention the rejected budget", quote: "the budget was rejected"),
+    ])
+    let finalReply = "Thanks for asking, Mira. I’ll pass on the review."
+    let network = PolicyNetwork(scriptedReplies: [result.canonicalJSON, "I can’t review the figures.", finalReply])
+    let secrets = ForbiddenSecrets()
+    let composition = try await policyComposition(network: network, secrets: secrets, root: root)
+    let routes = ["decide.stance", "draft.email"].map { ModelCommandRouteSettings(commandID: $0, savedProfileID: ProviderRuntimeCatalog.localFastProfileID) }
+    try await composition.broker.applySettings(composition.connections.runtimeSettings(commands: routes))
+    composition.snapshot.setProfiles(routes)
+    await composition.refreshReadiness()
+
+    let controller = OmniNativeWorkspaceController(environment: composition.workspace,
+        foreground: ForegroundArbitrator(allowedOverlays: ["omni-editing", "omni-attached", "omni-ephemeral"]),
+        presentsInterface: false, ownsApplicationMenu: false)
+    defer { controller.stop() }
+    controller.canInvoke = { composition.snapshot.permits($0) }
+    let facts = try await controller.driveDecisionStep(material: source, provenance: .init(appName: "Mail", windowTitle: nil, wordCount: 14),
+                                                       pick: 2, ticks: [0, 1], editFirst: editFirst,
+                                                       typeLeadingCommand: typeLeadingCommand, timeout: .seconds(5))
+    let stanceID = try #require(facts["stanceRunID"].flatMap(RunID.init(rawValue:)))
+    let stanceReceipt = try #require(await composition.store.receipt(for: stanceID))
+    let stored = try #require(stanceReceipt.runtimeContext?.fullText.flatMap(StanceResult.parse))
+    #expect(stored.considerations == Array(result.considerations.prefix(1)))
+    if editFirst {
+        #expect(facts["returnedToComposing"] == "true")
+        #expect(await network.postCount == 1)
+        controller.quickPadController.editor.onSubmit?(.enterShowHere)
+    }
+
+    let end = ContinuousClock.now.advanced(by: .seconds(5))
+    var draft: OmniRun.RunReceipt?
+    while ContinuousClock.now < end {
+        draft = await composition.store.recentRuns().first { $0.runtimeContext?.originRunID == stanceID.rawValue }
+        if draft?.status == .succeeded { break }
+        try await Task.sleep(for: .milliseconds(25))
+    }
+    let draftReceipt = try #require(draft)
+    #expect(draftReceipt.status == .succeeded)
+    #expect(draftReceipt.runtimeContext?.input?.modelSelection?.isWorkflowDefault == true)
+    #expect(draftReceipt.runtimeContext?.annotations.contains { $0.guidance == instruction && $0.origin == .proposed } == true)
+    let attempts = draftReceipt.runtimeContext?.modelRecords.last?.attempts
+    #expect(attempts?.compactMap { $0.identity?.profileID } == [ProviderRuntimeCatalog.localFastProfileID, ProviderRuntimeCatalog.localFastProfileID])
+    #expect(draftReceipt.runtimeContext?.fullText == finalReply)
+    let prompts = await network.prompts
+    #expect(prompts.count == 3)
+    #expect(prompts.suffix(2).allSatisfy {
+        $0.contains(instruction) && $0.contains("\"supplied_material\":\"\(source)\"")
+            && $0.contains("\"user_request\":\"\"")
+    })
+    #expect(secrets.readCount == 0)
+    _ = await composition.service.shutdown()
 }
 
 @Test @MainActor func disablingWritingCancelsFollowUpOnSucceededParentDespiteLateNetworkReply() async throws {

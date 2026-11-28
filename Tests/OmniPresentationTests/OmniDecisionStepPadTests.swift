@@ -139,6 +139,7 @@ private let mail = "Hey Daniel — coffee Thursday?\nI can do 15:30 near the off
     #expect(harness.picks.count == 1)
     #expect(harness.picks.first?.index == 3)
     #expect(harness.picks.first?.gesture == .run)
+    harness.pad.finishOptionPick(runID: "run-stance")
     harness.pad.submittedRequestView.keyDown(with: key(19, "2"))
     #expect(harness.picks.last?.index == 1)
     // Keys past the last position, and ⌘/⌃/⇧ digits, never pick (C73).
@@ -159,8 +160,10 @@ private let mail = "Hey Daniel — coffee Thursday?\nI can do 15:30 near the off
     harness.pad.submittedRequestView.keyDown(with: key(36, "\r"))
     #expect(harness.picks.last?.index == 2)
     #expect(harness.picks.last?.gesture == .run)
+    harness.pad.finishOptionPick(runID: "run-stance")
     harness.pad.submittedRequestView.keyDown(with: key(36, "\r", .option))
     #expect(harness.picks.last?.gesture == .editFirst)
+    harness.pad.finishOptionPick(runID: "run-stance")
     harness.pad.submittedRequestView.keyDown(with: key(18, "¡", .option))
     #expect(harness.picks.last?.index == 0)
     #expect(harness.picks.last?.gesture == .editFirst)
@@ -187,6 +190,86 @@ private let mail = "Hey Daniel — coffee Thursday?\nI can do 15:30 near the off
     harness.pad.submittedRequestView.keyDown(with: key(19, "2"))
     #expect(harness.picks.first?.ticked == [0, 2])
     #expect(harness.picks.first?.index == 1)
+}
+
+@Test @MainActor func longConsiderationsScrollWithinThePadAndKeepTheFooterReachable() throws {
+    let harness = try DecisionPad()
+    harness.pad.optionsViewportHeightLimit = 240
+    harness.showPositions()
+    let compact = try #require(harness.pad.optionsScrollView)
+    #expect(harness.pad.optionsContentHeight <= compact.contentSize.height)
+    #expect(compact.frame.minY >= harness.pad.statusLabel.frame.maxY)
+
+    let window = try #require(harness.pad.view.window)
+    let visibleFrame = try #require(window.screen?.visibleFrame)
+    var loweredFrame = window.frame
+    loweredFrame.origin.y = visibleFrame.minY + 300 - loweredFrame.height
+    window.setFrame(loweredFrame, display: false)
+    harness.pad.optionsViewportHeightLimit = nil
+
+    let longInstruction = String(repeating: "Keep this concrete source detail in the reply without adding a new fact. ", count: 6)
+    let longQuote = String(repeating: "The sender provided this exact supporting passage. ", count: 7)
+    harness.showPositions(noticed: (0..<6).map { index in
+        OmniPadNoticed(id: String(index), label: longInstruction + String(index), note: longQuote,
+                       quote: longQuote, isConsideration: true)
+    })
+    let scroll = try #require(harness.pad.optionsScrollView)
+    #expect(scroll.clipsToBounds && scroll.contentView.clipsToBounds)
+    #expect(harness.pad.optionsContentHeight > scroll.contentSize.height)
+    #expect((scroll.documentView?.frame.width ?? .infinity) <= scroll.contentSize.width + 1)
+    #expect(scroll.frame.height <= 240)
+    #expect(scroll.frame.minY >= harness.pad.statusLabel.frame.maxY)
+    #expect(harness.pad.statusLabel.frame.maxY <= scroll.frame.minY)
+    #expect(harness.pad.view.frame.height >= scroll.frame.maxY)
+    #expect(window.frame.minY >= visibleFrame.minY, "the anchored panel keeps the footer onscreen")
+    let last = try #require(harness.pad.noticedRows.last)
+    #expect(last.frame.maxX <= scroll.contentSize.width)
+    #expect(last.frame.height == OmniNoticedRow.height(for: last.item, width: last.frame.width))
+    harness.pad.toggleNoticed(letter: "f")
+    #expect(NSIntersectionRect(last.frame, scroll.documentVisibleRect).height > 0)
+    #expect(harness.pad.moveOption(by: 3))
+    let fourth = harness.pad.optionRows[3]
+    #expect(NSIntersectionRect(fourth.frame, scroll.documentVisibleRect).height > 0)
+}
+
+@Test @MainActor func aPickLocksVisibleTicksUntilTheControllerFinishesOrChangesResult() throws {
+    let harness = try DecisionPad()
+    let rows = [OmniPadNoticed(id: "a", label: "First", note: "Quote", quote: "Quote")]
+    harness.showPositions(noticed: rows)
+    harness.pad.toggleNoticed(index: 0)
+    #expect(harness.pad.chooseOption(number: 1, gesture: .run))
+    #expect(harness.picks.first?.ticked == [0])
+    #expect(!harness.pad.toggleNoticed(letter: "a"))
+    harness.pad.toggleNoticed(index: 0)
+    #expect(harness.pad.tickedNoticed == [0])
+    #expect(!harness.pad.chooseOption(number: 2, gesture: .run))
+    #expect(!harness.pad.moveOption(by: 1))
+    #expect(harness.picks.count == 1)
+    harness.pad.finishOptionPick(runID: "run-stance")
+    #expect(harness.pad.toggleNoticed(letter: "a"))
+    harness.pad.showOptions(runID: "run-stance", options: OmniPadOptions(
+        heading: "POSITIONS · PICK ONE", options: [.init(id: "1", title: "A", detail: "A"), .init(id: "2", title: "B", detail: "B")],
+        noticed: rows, summary: "Positions", pickVerb: "Use"
+    ))
+    #expect(harness.pad.tickedNoticed.isEmpty)
+    #expect(harness.pad.chooseOption(number: 2, gesture: .run))
+    harness.pad.showResult(runID: "run-stance", result: OmniPadResult(kind: .failure(retryAllowed: false), body: "Failed", summary: "Unable to finish"))
+    #expect(harness.pad.pendingOptionPickRunID == nil)
+}
+
+@Test @MainActor func v2PositionTitlesAllocateRoomForTheCompleteChoice() throws {
+    let harness = try DecisionPad()
+    let long = OmniPadOption(id: "1", title: "Propose a focused independent implementation review and invite the full team to present the alternate approach", detail: "Clarify the decision.")
+    harness.pad.beginWorking(runID: "run-stance", requestText: "material /stance", summary: "Positions")
+    harness.pad.showOptions(runID: "run-stance", options: .init(
+        heading: "POSITIONS · PICK ONE", options: [long, .init(id: "2", title: "Decline", detail: "Decline.")],
+        wrapsOptionTitles: true, summary: "Positions", pickVerb: "Draft"))
+    let row = try #require(harness.pad.optionRows.first)
+    #expect(row.frame.height > OmniOptionRow.rowHeight)
+    #expect(row.frame.height == OmniOptionRow.height(for: long, width: row.frame.width, wrapsTitle: true))
+    #expect(row.accessibilityLabel()?.contains(long.title) == true)
+    #expect(harness.pad.chooseOption(number: 1, gesture: .run))
+    #expect(harness.picks.first?.index == 0)
 }
 
 @Test @MainActor func optionsResultsNeverCopyAndCommandEnterOpensTheWorkspace() throws {

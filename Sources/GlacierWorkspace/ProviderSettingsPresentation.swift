@@ -128,14 +128,14 @@ public struct ProviderSettingsPresenter: Sendable {
 
     /// The pad's route line ingredients (C21, C30): provider in one word, the
     /// override scope, or the attention line when nothing can dispatch.
-    public func padRoute(commandText: String, selectedProfileID: String?) async -> OmniPadRoute? {
+    public func padRoute(commandText: String, selectedProfileID: String?, workflowDefaultSelection: ModelInvocationSelection? = nil) async -> OmniPadRoute? {
         guard let runtime else { return nil }
         let intent = environment.service.parser.parse(commandText)
         guard let commandID = modelCommandID(for: intent) else { return nil }
         if await runtime.settingsBlockReason() != nil {
             return OmniPadRoute(providerName: nil, unavailable: "Model settings need attention", offersSettings: true)
         }
-        let selection = await selection(forProfileID: selectedProfileID)
+        let selection = await selection(forProfileID: selectedProfileID) ?? workflowDefaultSelection
         let dispatch = ModelDispatchContext(generationID: "preview", selection: selection)
         guard let resolution = try? await runtime.resolveReadiness(commandID: commandID, offline: intent.modes.contains("/offline"), dispatch: dispatch) else {
             return OmniPadRoute(providerName: nil, unavailable: "No model is available")

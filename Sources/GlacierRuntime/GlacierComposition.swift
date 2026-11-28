@@ -22,13 +22,19 @@ public final class RuntimeSnapshot: @unchecked Sendable {
     public let registry: GlacierModuleKit.ModuleRegistry
     private let lock = NSLock()
     private var settings: GlacierSettings
+    private let paperRegistryAvailable: Bool
     private var profiles: [String: String] = [:]
     private var authorityEpoch: UInt64 = 0
+    private var paperRegistryEpoch: UInt64 = 0
     private var modelsUpdating = false
     private var modelEpochs: [String: UInt64] = [:]
     private var shortcutLabels: [String: String] = [:]
     private var unavailable: [String: String] = RuntimeSnapshot.unavailableModules
-    public init(_ settings: GlacierSettings, registry: GlacierModuleKit.ModuleRegistry = .builtIn) { self.settings = settings; self.registry = registry }
+    public init(_ settings: GlacierSettings, registry: GlacierModuleKit.ModuleRegistry = .builtIn, paperRegistryAvailable: Bool = true) {
+        self.settings = settings
+        self.registry = registry
+        self.paperRegistryAvailable = paperRegistryAvailable
+    }
     public func read() -> GlacierSettings { lock.withLock { settings } }
     public func setProfiles(_ routes: [ModelCommandRouteSettings]) { lock.withLock { profiles = Dictionary(uniqueKeysWithValues: routes.compactMap { row in row.savedProfileID.map { (row.commandID, $0) } }) } }
     public func setShortcutLabels(_ labels: [String: String]) { lock.withLock { shortcutLabels = labels } }
@@ -46,9 +52,23 @@ public final class RuntimeSnapshot: @unchecked Sendable {
     public func endModelConfigurationChange() { lock.withLock { modelsUpdating = false } }
     public func modelConfigurationIsUpdating() -> Bool { lock.withLock { modelsUpdating } }
     public func invalidateModels() { lock.withLock { authorityEpoch &+= 1 } }
+    public func invalidatePaperRegistry() { lock.withLock { paperRegistryEpoch &+= 1 } }
+    func paperRegistryLease() -> UInt64? {
+        lock.withLock {
+            guard paperRegistryAvailable, !settings.ai.offline, settings.modules["paper"]?.enabled != false else { return nil }
+            return paperRegistryEpoch
+        }
+    }
     public func replace(_ value: GlacierSettings) {
         lock.withLock {
             if settings.ai != value.ai { authorityEpoch &+= 1 }
+            if settings.ai.offline != value.ai.offline
+                || (settings.modules["paper"]?.enabled ?? true) != (value.modules["paper"]?.enabled ?? true) {
+                paperRegistryEpoch &+= 1
+            }
+            if (settings.modules["paper"]?.automaticRequests ?? false) != (value.modules["paper"]?.automaticRequests ?? false) {
+                modelEpochs["paper.search", default: 0] &+= 1
+            }
             if settings.translation != value.translation { modelEpochs["translate", default: 0] &+= 1 }
             let tasks = Set(registry.descriptors.compactMap { descriptor -> String? in
                 guard (settings.modules[descriptor.moduleID]?.enabled ?? true) != (value.modules[descriptor.moduleID]?.enabled ?? true) else { return nil }
@@ -83,11 +103,16 @@ public final class RuntimeSnapshot: @unchecked Sendable {
     }
     public func permitsModel(_ task: String) -> Bool {
         guard !read().ai.paused, !modelConfigurationIsUpdating() else { return false }
+        if task == "paper.search" {
+            return paperRegistryLease() != nil && profile(task) != nil && automaticRequests("tool.paper")
+        }
         if task == "tier2.proposal" { return permits("launcher.open") }
         let actions = registry.descriptors.filter { $0.modelCommandID == task }
         return actions.contains { permits($0.id) }
     }
     public func checkAI(_ destination: URL) throws {
+        if let lease = GlacierModelAuthority.paperSearchLease,
+           lease != modelLease("paper.search") || !permitsModel("paper.search") { throw CancellationError() }
         let current = read()
         guard !modelConfigurationIsUpdating() else { throw GlacierRuntimeError.unavailable("Provider settings are changing") }
         guard !current.ai.paused else { throw GlacierRuntimeError.unavailable("AI is paused") }
@@ -107,6 +132,22 @@ public final class GlacierHostActions {
     }
 }
 
+/// Resolve on a session's first OpenAlex request under the current lease.
+/// Crossref-only detail requests and offline sessions never read the item.
+private final class PaperRegistryKey: @unchecked Sendable {
+    private let lock = NSLock()
+    private var resolved: (lease: UInt64, key: String?)?
+
+    func resolve(lease: UInt64, read: () -> String?) -> String? {
+        lock.withLock {
+            if let resolved, resolved.lease == lease { return resolved.key }
+            let key = read()
+            resolved = (lease, key)
+            return key
+        }
+    }
+}
+
 /// The only production composition. It never creates a fixture, replica or installed personal owner.
 public struct GlacierComposition: Sendable {
     public let tools: GlacierToolCatalog
@@ -114,6 +155,7 @@ public struct GlacierComposition: Sendable {
     public let settings: GlacierSettingsStore
     public let snapshot: RuntimeSnapshot
     public let connections: ConnectionStore
+    public let paperKeys: (any PaperKeyStoring)?
     public let broker: ProviderRuntimeBrokerStore
     public let store: OmniRunStore
     public let service: OmniApplicationService
@@ -148,6 +190,7 @@ public struct GlacierComposition: Sendable {
                             additionalModules: [AnyGlacierToolModule] = [],
                             network: any ConnectionNetworkTransport = NoRedirectURLSessionTransport(),
                             secrets: any SecretStore = GlacierKeychainSecretStore(),
+                            paperKeys: (any PaperKeyStoring)? = PaperKeychain(),
                             platform: any RecordingPlatformActionPerforming = LivePlatformAdapter(),
                             fileEffect: @escaping @Sendable (URL, LauncherOpenAction) async throws -> Void = { url, action in
                                 try await MainActor.run {
@@ -159,7 +202,7 @@ public struct GlacierComposition: Sendable {
         let settings = try GlacierSettingsStore(paths: paths)
         let tools = try GlacierToolCatalog(modules: additionalModules)
         let actionRegistry = try GlacierModuleKit.ModuleRegistry(descriptors: GlacierModuleKit.ModuleRegistry.builtIn.descriptors + tools.modules.map(\.descriptor))
-        let snapshot = RuntimeSnapshot(await settings.snapshot(), registry: actionRegistry)
+        let snapshot = RuntimeSnapshot(await settings.snapshot(), registry: actionRegistry, paperRegistryAvailable: paperKeys != nil)
         let connections = try ConnectionStore(fileURL: paths.support.appendingPathComponent("connections.json"), secrets: secrets)
         let broker = try await connections.makeRuntimeBrokerStore(network: network, gate: { try snapshot.checkAI($0) })
         let guardedModel = GlacierModelAuthority(broker: broker, state: snapshot)
@@ -204,8 +247,27 @@ public struct GlacierComposition: Sendable {
         let workspaceSettings = WorkspaceSettings(connections: connections, broker: broker, store: store)
         let workspace = GlacierWorkspaceEnvironment(configuration: .init(root: paths.support, allowedRoot: paths.support,
             recallSheet: paths.support.appendingPathComponent("recall.json"), regexSheet: paths.support.appendingPathComponent("regex.json"), pronunciationConfig: paths.support.appendingPathComponent("pronunciation.json")),
-            store: store, service: service, modelGenerating: guardedModel, providerRuntime: broker, platform: platform, settings: workspaceSettings, stashStack: stash, findIndex: search, translationOptions: { snapshot.translationOptions() }, profileID: { snapshot.profile($0) }, automaticRequestsEnabled: { snapshot.automaticRequests($0) }, shortcutLabel: { snapshot.shortcutLabel($0) }, remoteServicesEnabled: { !snapshot.read().ai.offline })
-        let composition = Self(tools: tools, paths: paths, settings: settings, snapshot: snapshot, connections: connections, broker: broker, store: store, service: service,
+            store: store, service: service, modelGenerating: guardedModel, providerRuntime: broker, platform: platform, settings: workspaceSettings, stashStack: stash, findIndex: search, translationOptions: { snapshot.translationOptions() }, profileID: { snapshot.profile($0) }, automaticRequestsEnabled: { snapshot.automaticRequests($0) }, shortcutLabel: { snapshot.shortcutLabel($0) }, remoteServicesEnabled: { !snapshot.read().ai.offline },
+            paperOnlineEnabled: { snapshot.paperRegistryLease() != nil },
+            makePaperRegistry: {
+                let key = PaperRegistryKey()
+                return { contact in
+                    guard let paperKeys, let lease = snapshot.paperRegistryLease() else { return nil }
+                    return PaperRegistryClient(get: { request in
+                        guard snapshot.paperRegistryLease() == lease else { throw CancellationError() }
+                        try Task.checkCancellation()
+                        let reply = try await network.exchange(request)
+                        guard snapshot.paperRegistryLease() == lease else { throw CancellationError() }
+                        return (reply.body, reply.statusCode)
+                    }, openAlexKey: {
+                        key.resolve(lease: lease) {
+                            guard snapshot.paperRegistryLease() == lease else { return nil }
+                            return paperKeys.read()
+                        }
+                    }, contactEmail: { contact })
+                }
+            })
+        let composition = Self(tools: tools, paths: paths, settings: settings, snapshot: snapshot, connections: connections, paperKeys: paperKeys, broker: broker, store: store, service: service,
                     search: search, launcher: launcher, workspace: workspace, stash: stash)
         await composition.refreshReadiness()
         return composition

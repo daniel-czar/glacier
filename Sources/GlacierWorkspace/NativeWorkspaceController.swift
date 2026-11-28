@@ -38,7 +38,7 @@ public final class OmniNativeWorkspaceController {
     /// Invalidates the UI revision before provider credentials/routes change, so queued old deltas cannot render.
     public func invalidateModelSessions() {
         guard let id = visibleEphemeralToolID,
-              ["translate", "quick-question", "concept-lens", "pronunciation", "express", "map", "recall", "regex", "emoji"].contains(id) else { return }
+              ["translate", "quick-question", "concept-lens", "pronunciation", "express", "map", "recall", "regex", "emoji", "paper"].contains(id) else { return }
         dismissEphemeralTool(restoreFocus: false)
     }
 
@@ -68,6 +68,7 @@ public final class OmniNativeWorkspaceController {
         }
         lastRemoteServicesEnabled = remoteEnabled
         weatherTool?.session.refreshRemoteServices()
+        paperTool?.session.refreshRequestPolicy()
         if isCaptureVisible, !canInvoke("capture.new") {
             dismissCapture(restoreFocus: false)
         }
@@ -97,6 +98,7 @@ public final class OmniNativeWorkspaceController {
         if let tool = weatherTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.weather"); tool.viewController.render() }
         if let tool = qrTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.qr"); tool.viewController.render() }
         if let tool = regexTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.regex"); tool.viewController.render() }
+        if let tool = paperTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.paper"); tool.viewController.render() }
     }
     public let quickPadController: OmniCommandPadViewController
     public private(set) var quickPanel: OmniCommandPadPanel?
@@ -115,6 +117,7 @@ public final class OmniNativeWorkspaceController {
     public private(set) var weatherTool: OmniWeatherWindowController?
     public private(set) var qrTool: OmniQRWindowController?
     public private(set) var regexTool: OmniRegexWindowController?
+    public private(set) var paperTool: OmniPaperWindowController?
     /// The stash tool whose paste chain is running (see `pasteStashEntry`).
     private var stashPasteInFlight: ObjectIdentifier?
     public private(set) var captureTool: OmniCaptureWindowController?
@@ -197,6 +200,8 @@ public final class OmniNativeWorkspaceController {
     private let mapProducer: OmniMapProducer
     private let recallSessionFactory: @MainActor () -> OmniRecallSession
     private let regexSessionFactory: @MainActor () -> OmniRegexSession
+    private let paperSessionFactory: @MainActor () -> OmniPaperSession
+    private let paperURLOpener: @MainActor (URL) -> Void
     private let characterWriter: @MainActor (String) -> Bool
     private let characterInsert: @MainActor (String, PasteTarget?, () -> Void, () -> Bool, () -> Bool) async -> TextInsertionOutcome
     private let charactersSessionFactory: @MainActor () -> OmniCharactersSession
@@ -265,7 +270,13 @@ public final class OmniNativeWorkspaceController {
     private var positionsArrivalsOwed: Set<String> = []
     /// A pick that returned to composing (edit first, or no draft command):
     /// the next pad submit that still carries its note links to the stance run.
-    private var pendingPickOrigin: (stanceRunID: String, noteID: UUID)?
+    private struct PendingPickOrigin {
+        let stanceRunID: String
+        let noteID: UUID
+        let draftToken: String?
+        var workflowSelection: ModelInvocationSelection?
+    }
+    private var pendingPickOrigin: PendingPickOrigin?
     /// Proposals whose pad was dismissed while waiting: courier them (spec §3).
     private var proposalCouriersOwed: Set<String> = []
     /// The chosen alternative's shape and token, for the confirmed run's arrival.
@@ -370,6 +381,8 @@ public final class OmniNativeWorkspaceController {
         mapProducer: OmniMapProducer? = nil,
         recallSessionFactory: (@MainActor () -> OmniRecallSession)? = nil,
         regexSessionFactory: (@MainActor () -> OmniRegexSession)? = nil,
+        paperSessionFactory: (@MainActor () -> OmniPaperSession)? = nil,
+        paperURLOpener: (@MainActor (URL) -> Void)? = nil,
         emojiSessionFactory: (@MainActor () -> OmniEmojiSession)? = nil,
         charactersSessionFactory: (@MainActor () -> OmniCharactersSession)? = nil,
         weatherSessionFactory: (@MainActor () -> OmniWeatherSession)? = nil,
@@ -384,6 +397,8 @@ public final class OmniNativeWorkspaceController {
         self.preferences = store
         self.recallSessionFactory = recallSessionFactory ?? { OmniRecall.makeSession(environment: environment, preferences: store) }
         self.regexSessionFactory = regexSessionFactory ?? { OmniRegex.makeSession(environment: environment) }
+        self.paperSessionFactory = paperSessionFactory ?? { GlacierPaper.makeSession(environment: environment, preferences: store) }
+        self.paperURLOpener = paperURLOpener ?? { if presentsInterface { NSWorkspace.shared.open($0) } }
         self.emojiSessionFactory = emojiSessionFactory ?? { OmniEmoji.makeSession(environment: environment, preferences: store) }
         self.charactersSessionFactory = charactersSessionFactory ?? { OmniCharacters.makeSession(environment: environment) }
         self.weatherSessionFactory = weatherSessionFactory ?? { OmniWeather.makeSession(environment: environment, preferences: store) }
@@ -484,10 +499,21 @@ public final class OmniNativeWorkspaceController {
 
     deinit { NotificationCenter.default.removeObserver(self) }
 
+    public func handleWeatherApplicationActivation(bundleIdentifier: String?, processIdentifier: pid_t) {
+        weatherTool?.applicationActivated(bundleIdentifier: bundleIdentifier, processIdentifier: processIdentifier)
+    }
+
     @objc private func applicationDidResignActive(_ notification: Notification) {
+        handleApplicationDeactivation()
+    }
+
+    func handleApplicationDeactivation() {
         let currentIsPasting = stashTool.map { stashPasteInFlight == ObjectIdentifier($0) } ?? false
         let currentIsInserting = charactersTool.map { charactersInsertInFlight == ObjectIdentifier($0) } ?? false
-        if !currentIsPasting && !currentIsInserting { dismissEphemeralTool(restoreFocus: false) }
+        weatherTool?.authorizationFocusDidDepart()
+        if !currentIsPasting && !currentIsInserting && weatherTool?.session.isProtectingAuthorizationFocus != true {
+            dismissEphemeralTool(restoreFocus: false)
+        }
         dismissCapture(restoreFocus: false)
         guard isQuickPadVisible else { return }
         // Losing key to an Omni note card/settings panel is not deactivation.
@@ -660,6 +686,12 @@ public final class OmniNativeWorkspaceController {
             tool.dismiss()
             return panel
         }
+        if let tool = paperTool, tool.isVisible {
+            let panel = tool.relinquishPanelForReplacement()
+            paperTool = nil
+            tool.dismiss()
+            return panel
+        }
         return nil
     }
 
@@ -704,6 +736,7 @@ public final class OmniNativeWorkspaceController {
         if kind == .weather { return beginWeather() }
         if kind == .qr { return await beginQRFromSelection() }
         if kind == .regex { return await beginRegexFromSelection() }
+        if kind == .paper { return beginPaper() }
         let previousRecall = recallTool.flatMap { $0.isVisible ? $0 : nil }
         let previousEmoji = emojiTool.flatMap { $0.isVisible ? $0 : nil }
         let previousCharacters = charactersTool.flatMap { $0.isVisible ? $0 : nil }
@@ -713,6 +746,7 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
 
         // A different K/L/M tool takes the current field and its capture chip
         // into a fresh disposable session. The foreground is now Omni itself,
@@ -731,8 +765,8 @@ public final class OmniNativeWorkspaceController {
         let input: String
         let notice: String?
         let provenance: OmniPadProvenance?
-        if kind == .pronunciation || previousStash != nil || previousRatio != nil || previousWeather != nil || previousQR != nil || previousRegex != nil,
-           previousTool != nil || previousRecall != nil || previousCharacters != nil || previousEmoji != nil || previousStash != nil || previousRatio != nil || previousMap != nil || previousWeather != nil || previousQR != nil || previousRegex != nil {
+        if kind == .pronunciation || previousStash != nil || previousRatio != nil || previousWeather != nil || previousQR != nil || previousRegex != nil || wasPaperVisible,
+           previousTool != nil || previousRecall != nil || previousCharacters != nil || previousEmoji != nil || previousStash != nil || previousRatio != nil || previousMap != nil || previousWeather != nil || previousQR != nil || previousRegex != nil || wasPaperVisible {
             // U starts from an external selection or an empty input, never
             // a retained field from another tool or the clipboard. A stash
             // search, ratio, or weather place is not transferable material.
@@ -815,6 +849,10 @@ public final class OmniNativeWorkspaceController {
         // Ratio opens on the reference without importing the pad's chip or text.
         if kind == .ratio { return beginRatio(input: "", anchor: anchor) }
         if kind == .weather { return beginWeather(input: "", anchor: anchor) }
+        if kind == .paper {
+            let selection = quickPadController.provenance == nil ? "" : (quickSelectionText ?? "")
+            return beginPaper(input: selection, anchor: anchor)
+        }
         if kind == .qr {
             let provenance = quickPadController.provenance
             let selection = provenance == nil ? "" : (quickSelectionText ?? "")
@@ -857,9 +895,10 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let carriedProvenance = previousCharacters?.viewController.provenance ?? previousTool?.viewController.provenance ?? previousMap?.viewController.provenance
         let reusedPanel = relinquishVisibleToolPanel()
-        if previousCharacters == nil && previousTool == nil && previousRecall == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil {
+        if previousCharacters == nil && previousTool == nil && previousRecall == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent()
@@ -921,11 +960,12 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let provenance = previousTool?.viewController.provenance ?? previousCharacters?.viewController.provenance
             ?? previousEmoji?.viewController.provenance ?? previousMap?.viewController.provenance
         let reusedPanel = relinquishVisibleToolPanel()
         if previousTool == nil && previousRecall == nil && previousEmoji == nil && previousCharacters == nil
-            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && explicitInput == nil && anchor == nil {
+            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitInput == nil && anchor == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
@@ -1019,9 +1059,10 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let input = explicitIntent ?? previous?.session.input ?? previousCharacters?.session.input ?? previousEmoji?.session.input ?? previousMap?.session.input ?? ""
         let reusedPanel = relinquishVisibleToolPanel()
-        if previous == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && explicitIntent == nil {
+        if previous == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitIntent == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitIntent != nil || anchor != nil)
@@ -1067,8 +1108,9 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let reusedPanel = relinquishVisibleToolPanel()
-        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !fromPad {
+        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && !fromPad {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: fromPad || anchor != nil)
@@ -1124,8 +1166,9 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let reusedPanel = relinquishVisibleToolPanel()
-        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && explicitInput == nil {
+        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitInput == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
@@ -1171,13 +1214,14 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let input = explicitInput ?? previousTool?.session.input ?? previousRecall?.session.input
             ?? previousCharacters?.session.input ?? previousEmoji?.session.input ?? previousMap?.session.input ?? ""
         let provenance = explicitProvenance ?? previousTool?.viewController.provenance ?? previousCharacters?.viewController.provenance ?? previousEmoji?.viewController.provenance
             ?? previousMap?.viewController.provenance
         let reusedPanel = relinquishVisibleToolPanel()
         if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil
-            && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && explicitInput == nil && anchor == nil {
+            && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitInput == nil && anchor == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
@@ -1223,9 +1267,10 @@ public final class OmniNativeWorkspaceController {
         let previousWeather = weatherTool.flatMap { $0.isVisible ? $0 : nil }
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
+        let wasPaperVisible = paperTool?.isVisible == true
         let reusedPanel = relinquishVisibleToolPanel()
         if previousTool == nil && previousRecall == nil && previousEmoji == nil && previousCharacters == nil
-            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil
+            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible
             && explicitInput == nil && anchor == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
@@ -1283,6 +1328,43 @@ public final class OmniNativeWorkspaceController {
         qrTool = tool
         _ = sharedForeground.show("omni-ephemeral")
         tool.show(input: explicitInput ?? "", provenance: provenance, reusing: reusedPanel ?? anchor)
+        return true
+    }
+
+    /// Paper's typed and shortcut routes share one ephemeral panel.
+    @discardableResult
+    public func beginPaper(input explicitInput: String? = nil, anchor: NSPanel? = nil) -> Bool {
+        guard canInvoke("tool.paper"), !isQuitting else { return false }
+        let hadVisibleTool = isEphemeralToolVisible
+        let reusedPanel = relinquishVisibleToolPanel()
+        if !hadVisibleTool && explicitInput == nil && anchor == nil {
+            focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
+        }
+        let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
+        beforeOmniForeground?()
+        guard isCurrent(intent), !isQuitting, canInvoke("tool.paper") else { reusedPanel?.orderOut(nil); return false }
+        if explicitInput != nil {
+            setQuickText("")
+            setQuickProvenance(nil)
+        }
+        dismissQuickPad(restoreFocus: false)
+        saveActiveComposerDraft()
+        workspace.hideWorkspace()
+        settingsWindow?.orderOut(nil)
+        if case .attached = foreground.snapshot().foreground { foreground.detachAttachedResult() }
+        let tool = OmniPaperWindowController(session: paperSessionFactory(), presentsInterface: presentsInterface)
+        tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.paper")
+        tool.onCloseRequested = { [weak self] in self?.dismissEphemeralTool(restoreFocus: true) }
+        tool.onFocusLost = { [weak self] in self?.dismissEphemeralTool(restoreFocus: false) }
+        tool.onCopy = { [weak self] text in self?.pasteboardWriter(text) }
+        tool.onOpenURL = { [weak self] url in
+            guard let self else { return }
+            self.dismissEphemeralTool(restoreFocus: false)
+            self.paperURLOpener(url)
+        }
+        paperTool = tool
+        _ = sharedForeground.show("omni-ephemeral")
+        tool.show(input: explicitInput ?? "", reusing: reusedPanel ?? anchor)
         return true
     }
 
@@ -1557,7 +1639,7 @@ public final class OmniNativeWorkspaceController {
 
     public var isEphemeralToolVisible: Bool {
         ephemeralTool?.isVisible == true || recallTool?.isVisible == true || emojiTool?.isVisible == true
-            || stashTool?.isVisible == true || ratioTool?.isVisible == true || mapTool?.isVisible == true || charactersTool?.isVisible == true || weatherTool?.isVisible == true || qrTool?.isVisible == true || regexTool?.isVisible == true
+            || stashTool?.isVisible == true || ratioTool?.isVisible == true || mapTool?.isVisible == true || charactersTool?.isVisible == true || weatherTool?.isVisible == true || qrTool?.isVisible == true || regexTool?.isVisible == true || paperTool?.isVisible == true
     }
     public var visibleEphemeralToolID: String? {
         if recallTool?.isVisible == true { return OmniEphemeralToolKind.recall.descriptor.id }
@@ -1569,13 +1651,14 @@ public final class OmniNativeWorkspaceController {
         if weatherTool?.isVisible == true { return OmniEphemeralToolKind.weather.descriptor.id }
         if qrTool?.isVisible == true { return OmniEphemeralToolKind.qr.descriptor.id }
         if regexTool?.isVisible == true { return OmniEphemeralToolKind.regex.descriptor.id }
+        if paperTool?.isVisible == true { return OmniEphemeralToolKind.paper.descriptor.id }
         return ephemeralTool?.isVisible == true ? ephemeralTool?.session.descriptor.id : nil
     }
 
     public func dismissEphemeralTool(restoreFocus: Bool) {
         captureRevision += 1
         interactionRevision += 1
-        guard ephemeralTool != nil || recallTool != nil || emojiTool != nil || stashTool != nil || ratioTool != nil || mapTool != nil || charactersTool != nil || weatherTool != nil || qrTool != nil || regexTool != nil else { return }
+        guard ephemeralTool != nil || recallTool != nil || emojiTool != nil || stashTool != nil || ratioTool != nil || mapTool != nil || charactersTool != nil || weatherTool != nil || qrTool != nil || regexTool != nil || paperTool != nil else { return }
         let tool = ephemeralTool
         let recall = recallTool
         let emoji = emojiTool
@@ -1586,6 +1669,7 @@ public final class OmniNativeWorkspaceController {
         let weather = weatherTool
         let qr = qrTool
         let regex = regexTool
+        let paper = paperTool
         ephemeralTool = nil
         recallTool = nil
         emojiTool = nil
@@ -1597,6 +1681,7 @@ public final class OmniNativeWorkspaceController {
         weatherTool = nil
         qrTool = nil
         regexTool = nil
+        paperTool = nil
         tool?.dismiss()
         recall?.dismiss()
         emoji?.dismiss()
@@ -1607,6 +1692,7 @@ public final class OmniNativeWorkspaceController {
         weather?.dismiss()
         qr?.dismiss()
         regex?.dismiss()
+        paper?.dismiss()
         if sharedForeground.activeOverlay == "omni-ephemeral" { _ = sharedForeground.close() }
         if restoreFocus { restoreOrigin() }
     }
@@ -1914,6 +2000,8 @@ public final class OmniNativeWorkspaceController {
             self.pickingStanceRunIDs.insert(runID)
             Task { await self.pickStanceOption(runID: runID, index: index, ticked: ticked, gesture: gesture) }
         }
+        quickPadController.onTextChanged = { [weak self] _ in self?.clearPendingPickIfChanged() }
+        quickPadController.onAnnotationsChanged = { [weak self] _ in self?.clearPendingPickIfChanged() }
         quickPadController.onSubmit = { [weak self] text, gesture in
             guard let self else { return }
             let generation = self.foreground.snapshot().uiGeneration
@@ -1953,6 +2041,10 @@ public final class OmniNativeWorkspaceController {
         }
         quickPadController.onQRRequested = { [weak self] payload in
             _ = self?.beginQR(input: payload)
+        }
+        quickPadController.onPaperRequested = { [weak self] query in
+            guard let self else { return }
+            _ = self.beginPaper(input: query, anchor: self.quickPanel)
         }
         quickPadController.onRegexRequested = { [weak self] input in
             guard let self else { return }
@@ -2362,7 +2454,7 @@ public final class OmniNativeWorkspaceController {
         if isEphemeralToolVisible, keyWindow == nil || keyWindow === ephemeralTool?.panel || keyWindow === recallTool?.panel
             || keyWindow === emojiTool?.panel || keyWindow === stashTool?.panel || keyWindow === ratioTool?.panel
             || keyWindow === mapTool?.panel || keyWindow === charactersTool?.panel || keyWindow === weatherTool?.panel
-            || keyWindow === qrTool?.panel || keyWindow === regexTool?.panel {
+            || keyWindow === qrTool?.panel || keyWindow === regexTool?.panel || keyWindow === paperTool?.panel {
             dismissEphemeralTool(restoreFocus: true)
             return
         }
@@ -2668,7 +2760,7 @@ public final class OmniNativeWorkspaceController {
                 quickPadController.showResult(runID: runID, result: OmniPadResult(kind: .failure(retryAllowed: model.actions.contains(.retry)), body: "The positions could not be read · open the workspace to see the reply", summary: "Unable to read positions"))
                 return
             }
-            quickPadController.showOptions(runID: runID, options: padOptions(for: stance, provenance: model.provenance))
+            quickPadController.showOptions(runID: runID, options: padOptions(for: stance.grounded(in: SlashTokenSyntax.payloadText(from: model.commandText)), provenance: model.provenance))
             return
         } else if shape == .textResult {
             let text = versionsByRunID[runID]?.max { $0.number < $1.number }?.resultText ?? model.fullText ?? model.detail
@@ -2859,10 +2951,15 @@ public final class OmniNativeWorkspaceController {
             options: stance.positions.enumerated().map { index, position in
                 OmniPadOption(id: String(index + 1), title: position.title, detail: position.approach)
             },
-            // D6 step 2: what the pre-pass noticed, as tick rows, unticked.
-            noticed: stance.noticed.enumerated().map { index, item in
-                OmniPadNoticed(id: String(index), label: Self.noticedLabel(item.type), note: item.note, quote: item.quote)
-            },
+            noticed: stance.isV2
+                ? stance.considerations.enumerated().map { index, item in
+                    OmniPadNoticed(id: String(index), label: item.instruction, note: item.quote, quote: item.quote, isConsideration: true)
+                }
+                : stance.noticed.enumerated().map { index, item in
+                    OmniPadNoticed(id: String(index), label: Self.noticedLabel(item.type), note: item.note, quote: item.quote)
+                },
+            noticedHeading: stance.isV2 ? "ALSO HANDLE · OPTIONAL" : "NOTICED · TICK WHAT THE DRAFT SHOULD HANDLE",
+            wrapsOptionTitles: stance.isV2,
             summary: summary,
             pickVerb: draft == nil ? "Use" : "Draft"
         )
@@ -2884,9 +2981,14 @@ public final class OmniNativeWorkspaceController {
         OmniMaterialSource.draftToken(appName: provenance?.appName).flatMap { manifest.command(for: $0) == nil ? nil : $0 }
     }
 
-    /// The request a pick produces: `/stance` replaced by the draft token
-    /// (plus `✓`/`✗` for a plain accept or decline the command accepts), or
-    /// removed when there is no draft. Earlier spans keep their offsets.
+    nonisolated static func linkedDraftWorkflowSelection(for stance: StanceResult, draftToken: String?) -> ModelInvocationSelection? {
+        guard stance.isV2, let draftToken, ["/email", "/msg"].contains(draftToken) else { return nil }
+        return ModelInvocationSelection(profileID: ProviderRuntimeCatalog.cerebrasStanceProfileID, isWorkflowDefault: true)
+    }
+
+    /// Put the draft token after the supplied material so its position in
+    /// the stance command cannot change which text belongs to the sender.
+    /// For nondrafting picks, remove only the stance token.
     nonisolated static func pickedRequest(
         fromStanceText raw: String,
         annotations: [OmniTextAnnotation],
@@ -2905,17 +3007,21 @@ public final class OmniNativeWorkspaceController {
             let text = replacement.map { raw + (raw.last?.isWhitespace == true ? "" : " ") + $0 } ?? raw
             return (text, OmniAnnotationRanges.validated(annotations, in: text))
         }
-        let value: String
-        if let replacement {
-            value = replacement
-        } else {
-            // Take one adjacent space with the removed token.
-            if range.location > 0, (ns.substring(with: NSRange(location: range.location - 1, length: 1)).first?.isWhitespace ?? false) {
-                range = NSRange(location: range.location - 1, length: range.length + 1)
-            }
-            value = ""
+        let suffix = ns.substring(from: NSMaxRange(range))
+        let staysInPlace = replacement != nil && suffix.allSatisfy(\.isWhitespace)
+        var value = ""
+        if staysInPlace {
+            value = replacement ?? ""
+        } else if range.location > 0, (ns.substring(with: NSRange(location: range.location - 1, length: 1)).first?.isWhitespace ?? false) {
+            // Take one separator with the removed token.
+            range = NSRange(location: range.location - 1, length: range.length + 1)
+        } else if replacement != nil, suffix.first == " " {
+            range.length += 1
         }
-        let text = ns.replacingCharacters(in: range, with: value)
+        var text = ns.replacingCharacters(in: range, with: value)
+        if !staysInPlace, let replacement {
+            text += (text.isEmpty || text.last?.isWhitespace == true ? "" : " ") + replacement
+        }
         let moved = OmniAnnotationRanges.remap(annotations, replacing: range, withUTF16Length: (value as NSString).length)
         return (text, OmniAnnotationRanges.validated(moved, in: text))
     }
@@ -2958,10 +3064,33 @@ public final class OmniNativeWorkspaceController {
             || guidance == quoted
     }
 
+    /// A unique quote anchors the exact instruction. Repeated or covered
+    /// source text supports a request-scoped instruction without a span.
+    nonisolated static func considerationNote(_ item: StanceConsideration, inRawText raw: String, avoiding existing: [OmniTextAnnotation]) -> OmniTextAnnotation? {
+        switch OmniAnnotationRanges.quoteMatch(ofQuote: item.quote, inRawText: raw, avoiding: existing) {
+        case .unique(let range):
+            return OmniTextAnnotation(range: range, guidance: item.instruction, origin: .proposed)
+        case .ambiguous:
+            return .request(guidance: item.instruction, origin: .proposed)
+        case .absent:
+            return nil
+        }
+    }
+
     /// One note per tick, in tick order; unticked items are never stored,
     /// and an item already carried by a proposed note is not added twice.
     nonisolated static func tickNotes(for ticked: [Int], in stance: StanceResult, rawText: String, existing: [OmniTextAnnotation]) -> [OmniTextAnnotation] {
         var notes: [OmniTextAnnotation] = []
+        if stance.isV2 {
+            for index in ticked where stance.considerations.indices.contains(index) {
+                let item = stance.considerations[index]
+                guard !(existing + notes).contains(where: { $0.origin == .proposed && $0.guidance == item.instruction }),
+                      let note = considerationNote(item, inRawText: rawText, avoiding: existing + notes)
+                else { continue }
+                notes.append(note)
+            }
+            return notes
+        }
         for index in ticked where stance.noticed.indices.contains(index) {
             let item = stance.noticed[index]
             let carried = (existing + notes).contains { $0.origin == .proposed && Self.isTickNote($0.guidance, for: item) }
@@ -2982,7 +3111,24 @@ public final class OmniNativeWorkspaceController {
 
     /// The chosen position as a whole-request note (D2). A drafting pick says
     /// which way the reply runs: the material is a message the user received.
-    nonisolated static func pickNote(for position: StancePosition, drafting: Bool) -> OmniTextAnnotation {
+    nonisolated static func pickNote(for position: StancePosition, drafting: Bool, usesV2Contract: Bool = false) -> OmniTextAnnotation {
+        if drafting && usesV2Contract {
+            let kindRule: String = switch position.kind {
+            case .accept: "State the elected acceptance directly. Confirm only the action and source details that this position accepts."
+            case .decline: "This is a refusal. Decline the named request plainly, with no reason, inability claim or counterproposal unless the chosen position itself explicitly includes one."
+            case .other: "Carry out the complete direction named in the chosen position, including only its explicitly elected conditions or alternative. Do not add other offers or future actions."
+            }
+            let guidance = """
+            The user text is a message the user received. Write the user's reply to its sender, carrying out this elected position: \(position.title).
+
+            \(kindRule)
+
+            The choice supplies the user's intended response, not facts about their calendar, ability, workload or reasons. A refusal means the user chooses to decline: state that decision directly without claiming they cannot attend, cannot help, or are unavailable. Do not add another time, an alternative, a future-contact plan or an offer unless the chosen position explicitly includes it. If the position asks for a time that the source does not specify, ask the sender for one instead of inventing it.
+
+            Keep speakers and commitments separate. First-person statements in the received message belong to its sender. Do not copy the sender's actions or promises into the user's first person. A sender saying they will forward the reply does not mean the user will forward anything. Make only commitments explicitly elected by the chosen position, using the original material for factual details. Preserve source caveats and confidentiality. Return the reply body without explaining these instructions.
+            """
+            return .request(guidance: guidance, origin: .proposed, label: position.title)
+        }
         // The live tick check (2026-10-05) saw a position such as "suggest a
         // later time" pull the drafter into naming 16:30 and an attachment;
         // a position is carried out only with what the material gives. Without
@@ -3002,30 +3148,42 @@ public final class OmniNativeWorkspaceController {
     /// stance run; otherwise the pad returns to composing with the notes.
     private func pickStanceOption(runID: String, index: Int, ticked: [Int], gesture: OmniPadPickGesture) async {
         // The key handler marked this pick in flight; every exit clears it.
-        defer { pickingStanceRunIDs.remove(runID) }
+        defer {
+            pickingStanceRunIDs.remove(runID)
+            quickPadController.finishOptionPick(runID: runID)
+        }
         guard padRunID == runID, quickPadController.mode == .result(runID: runID),
               let id = RunID(rawValue: runID), let model = modelsByRunID[runID] else { return }
         let text = versionsByRunID[runID]?.max { $0.number < $1.number }?.resultText ?? model.fullText ?? ""
         guard let stance = StanceResult.parse(text), stance.positions.indices.contains(index) else { return }
         let receipt = await environment.store.receipt(for: id)
         guard padRunID == runID, quickPadController.mode == .result(runID: runID) else { return }
-        let position = stance.positions[index]
         let manifest = environment.service.parser.manifest
         let provenance = receipt?.runtimeContext?.provenance ?? model.provenance
         let raw = receipt?.runtimeContext?.input?.rawText ?? model.commandText
-        let existing = Self.droppingEarlierPicks(receipt?.runtimeContext?.annotations ?? model.annotations)
-        let draft = Self.draftToken(for: provenance, manifest: manifest)
-        let replacement = draft.map { Self.draftReplacement(token: $0, kind: position.kind, manifest: manifest) }
-        let picked = Self.pickedRequest(fromStanceText: raw, annotations: existing, replacement: replacement)
-        let pickNote = Self.pickNote(for: position, drafting: draft != nil)
-        // Ticks commit with the position (D6): one proposed note each.
-        let ticks = Self.tickNotes(for: ticked, in: stance, rawText: picked.text, existing: picked.annotations)
-        let notes = OmniAnnotationRanges.validated(picked.annotations + [pickNote] + ticks, in: picked.text)
-        guard draft != nil, gesture == .run else {
-            presentPickForEditing(stanceRunID: runID, text: picked.text, notes: notes, provenance: provenance, pickNoteID: pickNote.id)
+        let grounded = stance.grounded(in: SlashTokenSyntax.payloadText(from: raw))
+        // A receipt can reveal different source or provenance. Ask again
+        // if the visible rows or the promised effect of picking changed.
+        let canonicalOptions = padOptions(for: grounded, provenance: provenance)
+        guard quickPadController.options == canonicalOptions else {
+            quickPadController.showOptions(runID: runID, options: canonicalOptions)
             return
         }
-        await submitPickedDraft(stanceRunID: id, text: picked.text, notes: notes, provenance: provenance, positionTitle: position.title, pickNoteID: pickNote.id)
+        let position = grounded.positions[index]
+        let existing = Self.droppingEarlierPicks(receipt?.runtimeContext?.annotations ?? model.annotations)
+        let draft = Self.draftToken(for: provenance, manifest: manifest)
+        let workflowSelection = Self.linkedDraftWorkflowSelection(for: grounded, draftToken: draft)
+        let replacement = draft.map { Self.draftReplacement(token: $0, kind: position.kind, manifest: manifest) }
+        let picked = Self.pickedRequest(fromStanceText: raw, annotations: existing, replacement: replacement)
+        let pickNote = Self.pickNote(for: position, drafting: draft != nil, usesV2Contract: grounded.isV2)
+        // Ticks commit with the position (D6): one proposed note each.
+        let ticks = Self.tickNotes(for: ticked, in: grounded, rawText: picked.text, existing: picked.annotations)
+        let notes = OmniAnnotationRanges.validated(picked.annotations + [pickNote] + ticks, in: picked.text)
+        guard draft != nil, gesture == .run else {
+            presentPickForEditing(stanceRunID: runID, text: picked.text, notes: notes, provenance: provenance, pickNoteID: pickNote.id, workflowSelection: workflowSelection)
+            return
+        }
+        await submitPickedDraft(stanceRunID: id, text: picked.text, notes: notes, provenance: provenance, positionTitle: position.title, pickNoteID: pickNote.id, workflowSelection: workflowSelection)
     }
 
     /// The two-key path through the real pad and this controller, for the
@@ -3038,6 +3196,7 @@ public final class OmniNativeWorkspaceController {
         pick: Int?,
         ticks: [Int] = [],
         editFirst: Bool = false,
+        typeLeadingCommand: Bool = false,
         timeout: Duration = .seconds(20)
     ) async throws -> [String: String] {
         if padRunID != nil || quickPadController.isShowingLocalOptions { dismissQuickPad(restoreFocus: false) }
@@ -3046,6 +3205,7 @@ public final class OmniNativeWorkspaceController {
         setQuickProvenance(nil)
         setQuickText("")
         importQuickSelection(CapturedOmniSelection(text: material, appName: provenance?.appName, processID: 0, windowTitle: provenance?.windowTitle, bundleIdentifier: provenance?.bundleIdentifier))
+        if typeLeadingCommand { setQuickText("\(OmniDecisionStep.stanceToken) \(material)") }
         var facts: [String: String] = [
             "offerRowVisible": String(quickPadController.isOfferRowVisible),
             "offerTitle": quickPadController.offerRowTitle ?? "",
@@ -3119,11 +3279,38 @@ public final class OmniNativeWorkspaceController {
         return facts
     }
 
+    private func pendingPick(with annotations: [OmniTextAnnotation]) -> PendingPickOrigin? {
+        guard let pendingPickOrigin,
+              annotations.contains(where: { $0.id == pendingPickOrigin.noteID })
+        else { return nil }
+        return pendingPickOrigin
+    }
+
+    private func pendingWorkflowSelection(for text: String, annotations: [OmniTextAnnotation]) -> ModelInvocationSelection? {
+        guard let pending = pendingPick(with: annotations),
+              environment.service.parser.parse(text).dispatchToken == pending.draftToken
+        else { return nil }
+        return pending.workflowSelection
+    }
+
+    private func clearPendingPickIfChanged() {
+        guard let pendingPickOrigin else { return }
+        let token = environment.service.parser.parse(quickPadController.editor.string).dispatchToken
+        if !quickPadController.annotations.contains(where: { $0.id == pendingPickOrigin.noteID })
+            || token == OmniDecisionStep.stanceToken {
+            self.pendingPickOrigin = nil
+            invalidateRoutePreviews()
+        } else if token != pendingPickOrigin.draftToken, pendingPickOrigin.workflowSelection != nil {
+            self.pendingPickOrigin?.workflowSelection = nil
+            invalidateRoutePreviews()
+        }
+    }
+
     /// "Edit first", or a pick with no draft command: composing, the notes
     /// attached, the token (if any) in place. Nothing runs.
-    private func presentPickForEditing(stanceRunID: String, text: String, notes: [OmniTextAnnotation], provenance: OmniRunProvenance?, pickNoteID: UUID?) {
+    private func presentPickForEditing(stanceRunID: String, text: String, notes: [OmniTextAnnotation], provenance: OmniRunProvenance?, pickNoteID: UUID?, workflowSelection: ModelInvocationSelection? = nil) {
         guard padRunID == stanceRunID else { return }
-        pendingPickOrigin = pickNoteID.map { (stanceRunID, $0) }
+        pendingPickOrigin = nil
         padRunID = nil
         padRunShape = nil
         renderedInPadRunIDs.remove(stanceRunID)
@@ -3132,6 +3319,12 @@ public final class OmniNativeWorkspaceController {
         setQuickProvenance(provenance)
         quickPadController.setAnnotations(notes)
         quickPadController.showCommandEditor()
+        pendingPickOrigin = pickNoteID.map {
+            PendingPickOrigin(stanceRunID: stanceRunID, noteID: $0,
+                              draftToken: environment.service.parser.parse(text).dispatchToken,
+                              workflowSelection: workflowSelection)
+        }
+        invalidateRoutePreviews()
     }
 
     /// esc on the positions: the material back in the field with its notes,
@@ -3149,20 +3342,21 @@ public final class OmniNativeWorkspaceController {
 
     /// The pick's draft: a second run through the same broker, guides,
     /// qualification and receipt as a typed `/email`, linked to its stance.
-    private func submitPickedDraft(stanceRunID: RunID, text: String, notes: [OmniTextAnnotation], provenance: OmniRunProvenance?, positionTitle: String, pickNoteID: UUID) async {
+    private func submitPickedDraft(stanceRunID: RunID, text: String, notes: [OmniTextAnnotation], provenance: OmniRunProvenance?, positionTitle: String, pickNoteID: UUID, workflowSelection: ModelInvocationSelection?) async {
+        let runID = stanceRunID.rawValue
         if let token = environment.service.parser.parse(text).dispatchToken,
            !canInvoke("command.\(token.dropFirst())") {
-            quickPadController.showTransientNotice("This module is disabled in Settings.")
+            presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID, workflowSelection: workflowSelection)
+            quickPadController.showTransientNotice("This draft command is disabled or unavailable in Settings.")
             return
         }
-        let runID = stanceRunID.rawValue
         let revision = interactionRevision
         let generation = foreground.snapshot().uiGeneration
         let presenter = ProviderSettingsPresenter(environment: environment)
         // C67: the same pre-check as a typed submit, before any run exists.
-        if let route = await presenter.padRoute(commandText: text, selectedProfileID: nil), let reason = route.unavailable {
+        if let route = await presenter.padRoute(commandText: text, selectedProfileID: nil, workflowDefaultSelection: workflowSelection), let reason = route.unavailable {
             guard padRunID == runID else { return }
-            presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID)
+            presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID, workflowSelection: workflowSelection)
             quickPadController.showTransientNotice(reason)
             return
         }
@@ -3170,9 +3364,9 @@ public final class OmniNativeWorkspaceController {
         // then no draft is created.
         guard padRunID == runID, quickPadController.mode == .result(runID: runID) else { return }
         do {
-            let submission = try await environment.service.submit(text, provenance: provenance, annotations: notes, originRunID: stanceRunID)
+            let submission = try await environment.service.submit(text, modelSelection: workflowSelection, provenance: provenance, annotations: notes, originRunID: stanceRunID)
             guard let newID = submission.runID?.rawValue else {
-                if padRunID == runID { presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID) }
+                if padRunID == runID { presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID, workflowSelection: workflowSelection) }
                 return
             }
             let shape = shape(forCommandText: text)
@@ -3196,7 +3390,7 @@ public final class OmniNativeWorkspaceController {
             try? await refreshResults(orderWindows: false)
         } catch {
             guard padRunID == runID else { return }
-            presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID)
+            presentPickForEditing(stanceRunID: runID, text: text, notes: notes, provenance: provenance, pickNoteID: pickNoteID, workflowSelection: workflowSelection)
             quickPadController.showTransientNotice("Unable to draft: \(error)")
         }
     }
@@ -3478,7 +3672,9 @@ public final class OmniNativeWorkspaceController {
         }
         guard let commandID = presenter.modelCommandID(for: intent) else { return nil }
         let token = intent.dispatchToken ?? commandID
-        let key = "\(token)|\(intent.modes.contains("/offline"))|\(profileID ?? "")"
+        let workflowSelection = profileID == nil
+            ? pendingWorkflowSelection(for: intent.rawText, annotations: quickPadController.annotations) : nil
+        let key = "\(token)|\(intent.modes.contains("/offline"))|\(profileID ?? "")|\(workflowSelection?.profileID ?? "")"
         let choicesKey = "\(commandID)|\(intent.modes.contains("/offline"))"
         let choicesExpired = modelChoicesUpdatedAt.map { Date().timeIntervalSince($0) >= 30 } ?? true
         if modelChoicesKey != choicesKey || (choicesExpired && !modelChoicesInFlight) {
@@ -3490,7 +3686,7 @@ public final class OmniNativeWorkspaceController {
         let generation = routePreviewGeneration
         let text = intent.canonicalText
         Task { [weak self] in
-            let route = await presenter.padRoute(commandText: text, selectedProfileID: profileID)
+            let route = await presenter.padRoute(commandText: text, selectedProfileID: profileID, workflowDefaultSelection: workflowSelection)
             guard let self else { return }
             self.padRouteInFlight.remove(key)
             // A result computed under an older settings/qualification state is dropped.
@@ -3546,6 +3742,10 @@ public final class OmniNativeWorkspaceController {
         // so an earlier pick's position note never enters the stance prompt.
         let isStanceRequest = environment.service.parser.parse(text).dispatchToken == OmniDecisionStep.stanceToken
         let annotations = isStanceRequest ? Self.droppingEarlierPicks(submittedAnnotations) : submittedAnnotations
+        let pendingAtEntry = pendingPickOrigin
+        let matchedPick = isStanceRequest ? nil : pendingPick(with: annotations)
+        let workflowSelection = selectedProfileID == nil
+            ? pendingWorkflowSelection(for: text, annotations: annotations) : nil
         let revision = interactionRevision
         let submissionKey = QuickSubmissionKey(generation: expectedGeneration, revision: revision, text: text, profileID: selectedProfileID, annotations: annotations)
         latestQuickSubmission += 1
@@ -3567,24 +3767,25 @@ public final class OmniNativeWorkspaceController {
             let presenter = ProviderSettingsPresenter(environment: environment)
             // Enter may arrive before the async preview. Check the same route
             // at admission, before creating a run or making a model request.
-            if let route = await presenter.padRoute(commandText: text, selectedProfileID: selectedProfileID), let reason = route.unavailable {
+            if let route = await presenter.padRoute(commandText: text, selectedProfileID: selectedProfileID, workflowDefaultSelection: workflowSelection), let reason = route.unavailable {
                 guard revision == interactionRevision else { return }
                 invalidateRoutePreviews()
                 quickPadController.refreshRoute()
                 quickPadController.showTransientNotice(reason)
                 return
             }
-            let selection = await presenter.selection(forProfileID: selectedProfileID)
+            let selection = await presenter.selection(forProfileID: selectedProfileID) ?? workflowSelection
             // A pick that came back to composing keeps its link while its
             // note is still part of what is submitted (D6).
             // A re-run `/stance` decides afresh: it is never itself linked.
-            let origin = isStanceRequest ? nil : pendingPickOrigin.flatMap { pending in
-                annotations.contains { $0.id == pending.noteID } ? RunID(rawValue: pending.stanceRunID) : nil
-            }
+            let origin = matchedPick.flatMap { RunID(rawValue: $0.stanceRunID) }
             let submission = try await environment.service.submit(text, modelSelection: selection, provenance: provenance, annotations: annotations, originRunID: origin)
             // A used link is spent; a re-run /stance decides afresh, so the
             // earlier pick's pending link goes with its dropped note.
-            if origin != nil || isStanceRequest { pendingPickOrigin = nil }
+            if let pendingAtEntry, pendingPickOrigin?.noteID == pendingAtEntry.noteID,
+               origin != nil || isStanceRequest || matchedPick == nil {
+                pendingPickOrigin = nil
+            }
             guard let runID = submission.runID else {
                 if let notice = submission.annotationNotice { quickPadController.showTransientNotice(notice) }
                 // An id never asks for a proposal (D1); the pad already says

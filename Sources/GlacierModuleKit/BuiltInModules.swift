@@ -12,6 +12,7 @@ extension ModuleRegistry {
             "tool.concept-lens": "think.meaning", "command.meaning": "think.meaning",
             "tool.express": "express.alternatives", "tool.map": "map.draw",
             "tool.recall": "recall.command", "tool.emoji": "emoji.suggest", "tool.regex": "regex.write",
+            "tool.paper": "paper.search",
             "command.email": "draft.email", "command.msg": "draft.message", "command.slug": "title.slug",
             "command.stance": "decide.stance", "command.structure": "think.structure", "command.expand": "think.expand"
         ]
@@ -46,6 +47,7 @@ extension ModuleRegistry {
                    typed: ["we"]),
             action("tool.qr", "qr", "QR", .ephemeralTool, typed: ["qr"]),
             action("tool.regex", "regex", "Regex", .ephemeralTool, typed: ["rx"]),
+            action("tool.paper", "paper", "Paper", .ephemeralTool, typed: ["pa"], slash: ["/paper"]),
 
             action("clipboard.history", "clipboard", "Clipboard History", .clipboard,
                    typed: ["cl"], key: true),

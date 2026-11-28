@@ -254,21 +254,32 @@ public final class OmniWeatherWindowController {
     /// on ⌘C (it stays open).
     public var onCopy: ((String) -> Void)?
     private let presentsInterface: Bool
+    private let focusIsBack: (NSPanel?) -> Bool
     private var anchorFrame: NSRect?
+    private var keyObserver: NSObjectProtocol?
+    private var authorizationFocusDeparted = false
+    private var authorizationFocusReturned = false
 
     public var isVisible: Bool { presentsInterface ? panel?.isVisible == true : session.isOpen }
 
-    public init(session: OmniWeatherSession, presentsInterface: Bool = true) {
+    public init(session: OmniWeatherSession, presentsInterface: Bool = true,
+                focusIsBack: ((NSPanel?) -> Bool)? = nil) {
         self.session = session
         viewController = OmniWeatherViewController(session: session)
         self.presentsInterface = presentsInterface
-        session.onChange = { [weak viewController] in viewController?.render() }
+        self.focusIsBack = focusIsBack ?? { !presentsInterface || (NSApplication.shared.isActive && $0?.isKeyWindow == true) }
+        session.onChange = { [weak self] in
+            self?.viewController.render()
+            self?.reconcileAuthorizationFocus()
+        }
         viewController.onCloseRequested = { [weak self] in self?.requestClose() }
         viewController.onChooseRequested = { [weak self] in self?.copySelectionAndClose() }
         viewController.onSizeChanged = { [weak self] size in self?.resize(to: size) }
     }
 
     public func show(input: String = "", reusing reusedPanel: NSPanel? = nil) {
+        authorizationFocusDeparted = false
+        authorizationFocusReturned = false
         anchorFrame = reusedPanel?.frame
         session.open(input: input)
         viewController.loadViewIfNeeded()
@@ -301,6 +312,17 @@ public final class OmniWeatherWindowController {
             self?.session.moveSelection(by: offset) ?? false
         }
         panel = created
+        removeKeyObserver()
+        keyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didBecomeKeyNotification, object: nil, queue: .main
+        ) { [weak self, weak created] notification in
+            guard let keyWindow = notification.object as? NSWindow else { return }
+            MainActor.assumeIsolated {
+                guard let self, let created, self.panel === created,
+                      !self.presentsInterface || keyWindow.isKeyWindow else { return }
+                self.authorizationKeyWindowChanged(isWeatherWindow: keyWindow === created)
+            }
+        }
         if anchorFrame == nil { anchorFrame = OmniPadPlacement.frame(size: size, visibleFrame: visibleFrame) }
         resize(to: size)
         guard presentsInterface else { return }
@@ -310,6 +332,7 @@ public final class OmniWeatherWindowController {
     }
 
     public func relinquishPanelForReplacement() -> NSPanel? {
+        removeKeyObserver()
         let previous = panel
         if let previous = previous as? OmniEphemeralPanel {
             previous.onCloseRequested = nil
@@ -324,8 +347,41 @@ public final class OmniWeatherWindowController {
 
     public func dismiss() {
         session.close()
+        authorizationFocusDeparted = false
+        authorizationFocusReturned = false
+        removeKeyObserver()
         viewController.clearUndoHistory()
         panel?.orderOut(nil)
+    }
+
+    /// Workspace activation identifies the system consent agent separately
+    /// from an ordinary switch to another app.
+    public func applicationActivated(bundleIdentifier: String?, processIdentifier: pid_t) {
+        guard session.isOpen else { return }
+        if processIdentifier == ProcessInfo.processInfo.processIdentifier {
+            if focusIsBack(panel) { authorizationKeyWindowChanged(isWeatherWindow: true) }
+            return
+        }
+        if bundleIdentifier == "com.apple.CoreLocationAgent", session.isProtectingAuthorizationFocus {
+            authorizationFocusDeparted = true
+            authorizationFocusReturned = false
+            return
+        }
+        closeForFocusLoss()
+    }
+
+    public func authorizationFocusDidDepart() {
+        if session.isProtectingAuthorizationFocus {
+            authorizationFocusDeparted = true
+            authorizationFocusReturned = false
+        }
+    }
+
+    private func authorizationKeyWindowChanged(isWeatherWindow: Bool) {
+        guard authorizationFocusDeparted, session.isProtectingAuthorizationFocus else { return }
+        guard isWeatherWindow else { closeForFocusLoss(); return }
+        authorizationFocusReturned = true
+        reconcileAuthorizationFocus()
     }
 
     /// Enter: copy the selection and close; closing returns focus to the app
@@ -355,6 +411,36 @@ public final class OmniWeatherWindowController {
 
     private func requestFocusLoss() {
         guard session.isOpen else { return }
+        // Core Location's consent prompt can take key focus before its delegate
+        // reports the choice. The disposable lookup must survive that prompt.
+        if session.isProtectingAuthorizationFocus {
+            if authorizationFocusReturned && !session.isAwaitingLocationAuthorization {
+                session.acknowledgeAuthorizationFocus()
+                closeForFocusLoss()
+                return
+            }
+            authorizationFocusDeparted = true
+            authorizationFocusReturned = false
+            return
+        }
+        closeForFocusLoss()
+    }
+
+    private func reconcileAuthorizationFocus() {
+        guard authorizationFocusDeparted, authorizationFocusReturned,
+              session.isOpen, session.isProtectingAuthorizationFocus,
+              !session.isAwaitingLocationAuthorization, focusIsBack(panel) else { return }
+        session.acknowledgeAuthorizationFocus()
+        authorizationFocusDeparted = false
+        authorizationFocusReturned = false
+    }
+
+    private func removeKeyObserver() {
+        if let keyObserver { NotificationCenter.default.removeObserver(keyObserver) }
+        keyObserver = nil
+    }
+
+    private func closeForFocusLoss() {
         if let onFocusLost { onFocusLost() } else { dismiss() }
     }
 

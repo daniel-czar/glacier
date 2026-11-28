@@ -92,6 +92,8 @@ public struct OmniPreferences: Codable, Sendable, Equatable {
     public var recallSheetPath: String?
     /// The pane Settings… reopens on.
     public var lastPane: String?
+    public var paperForm: PaperForm
+    public var paperContactEmail: String?
 
     public init(
         appearance: OmniAppearance = .system,
@@ -103,7 +105,9 @@ public struct OmniPreferences: Codable, Sendable, Equatable {
         expressLanguages: OmniLanguagePair = OmniLanguagePair(),
         expressOutputMode: OmniExpressOutputMode = .primary,
         recallSheetPath: String? = nil,
-        lastPane: String? = nil
+        lastPane: String? = nil,
+        paperForm: PaperForm = .citationAndDOI,
+        paperContactEmail: String? = nil
     ) {
         schemaVersion = Self.schemaVersion
         self.appearance = appearance
@@ -116,6 +120,8 @@ public struct OmniPreferences: Codable, Sendable, Equatable {
         self.expressOutputMode = expressOutputMode
         self.recallSheetPath = recallSheetPath
         self.lastPane = lastPane
+        self.paperForm = paperForm
+        self.paperContactEmail = paperContactEmail
     }
 
     /// Unknown or missing fields take their defaults, so an older or newer
@@ -135,6 +141,8 @@ public struct OmniPreferences: Codable, Sendable, Equatable {
         expressOutputMode = (try? container.decode(OmniExpressOutputMode.self, forKey: .expressOutputMode)) ?? defaults.expressOutputMode
         recallSheetPath = try? container.decodeIfPresent(String.self, forKey: .recallSheetPath)
         lastPane = try? container.decodeIfPresent(String.self, forKey: .lastPane)
+        paperForm = (try? container.decode(PaperForm.self, forKey: .paperForm)) ?? defaults.paperForm
+        paperContactEmail = try? container.decodeIfPresent(String.self, forKey: .paperContactEmail)
     }
 }
 

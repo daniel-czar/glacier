@@ -9,8 +9,17 @@ public enum WeatherOfflineError: Error, Sendable { case offline }
 
 @MainActor
 public protocol OmniWeatherLocationProviding: AnyObject {
+    var authorizationPending: Bool { get }
+    var authorizationFocusTransition: Bool { get }
+    func acknowledgeAuthorizationFocus()
     func locate() async throws -> WeatherPlace
     func cancel()
+}
+
+public extension OmniWeatherLocationProviding {
+    var authorizationPending: Bool { false }
+    var authorizationFocusTransition: Bool { false }
+    func acknowledgeAuthorizationFocus() {}
 }
 
 /// A disposable lookup. Only the sanitized last-reading cache survives closing.
@@ -26,6 +35,17 @@ public final class OmniWeatherSession {
     public private(set) var locationDenied = false
     public private(set) var isLoading = false
     public private(set) var readingIsCurrent = false
+
+    /// The system permission prompt may temporarily take focus from the pad.
+    public var isAwaitingLocationAuthorization: Bool {
+        isOpen && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && location.authorizationPending
+    }
+
+    public var isProtectingAuthorizationFocus: Bool {
+        isOpen && input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && location.authorizationFocusTransition
+    }
+
+    public func acknowledgeAuthorizationFocus() { location.acknowledgeAuthorizationFocus() }
 
     private let geocode: @Sendable (String, [WeatherPlace]) async throws -> [WeatherPlace]
     private let forecast: @Sendable (WeatherPlace) async throws -> WeatherReading

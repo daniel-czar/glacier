@@ -19,6 +19,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
     case weather
     case qr
     case regex
+    case paper
 
     public var descriptor: OmniEphemeralToolDescriptor {
         switch self {
@@ -140,6 +141,13 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
                 routeTitle: "Regex", routeProviderLabel: "Sheet", corpusID: "regex-sheet",
                 abbreviation: "rx"
             )
+        case .paper:
+            OmniEphemeralToolDescriptor(
+                id: "paper", title: "Paper", subtitle: "Find a paper and copy its citation",
+                inputPlaceholder: "Author year, title words, or a DOI", emptyResultHint: "",
+                routeTitle: "Paper", routeProviderLabel: "OpenAlex and Crossref", corpusID: "paper-copied",
+                abbreviation: "pa"
+            )
         }
     }
 
@@ -172,6 +180,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
         case .weather: "weather.forecast"
         case .qr: "qr.generate"
         case .regex: "regex.write"
+        case .paper: "paper.search"
         }
     }
 
@@ -191,6 +200,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
         case .weather: "Weather is unavailable."
         case .qr: "QR is unavailable."
         case .regex: "Regex is unavailable. Edit the pattern or description to try again."
+        case .paper: "Paper is unavailable. Your copied papers still answer."
         }
     }
 
@@ -210,6 +220,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
         case .weather: "Weather has no model connection."
         case .qr: "QR never generates through a model."
         case .regex: "Regex writing needs a configured language provider."
+        case .paper: "Paper can suggest a search through the configured model when the registries find nothing."
         }
     }
 }
@@ -223,7 +234,7 @@ public enum OmniEphemeralTools {
         preferences: OmniPreferencesStore? = nil
     ) -> OmniEphemeralProducer {
         if kind == .express { return OmniExpressModelProducer.make(environment: environment, preferences: preferences) }
-        if kind == .pronunciation || kind == .recall || kind == .emoji || kind == .stash || kind == .ratio || kind == .map || kind == .characters || kind == .weather || kind == .qr || kind == .regex {
+        if kind == .pronunciation || kind == .recall || kind == .emoji || kind == .stash || kind == .ratio || kind == .map || kind == .characters || kind == .weather || kind == .qr || kind == .regex || kind == .paper {
             return { _, _ in
                 throw EphemeralToolFailure(kind.missingConnectionMessage)
             }
@@ -287,6 +298,8 @@ public enum OmniEphemeralTools {
             throw EphemeralToolFailure("QR is deterministic and has no model route.")
         case .regex:
             throw EphemeralToolFailure("Regex uses its sheet and structured writer, never an ephemeral text request.")
+        case .paper:
+            throw EphemeralToolFailure("Paper searches citation registries in its own panel.")
         case .map:
             throw EphemeralToolFailure("Map uses its structured producer, never an ephemeral text request.")
         case .translation:

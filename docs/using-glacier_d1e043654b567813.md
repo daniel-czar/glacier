@@ -4,7 +4,7 @@ alias: spin acoustic sun note guide another
 kind: reference
 title: Using Glacier
 created: '2026-11-04'
-updated: '2026-11-06'
+updated: '2026-11-28'
 summary: Practical setup, provider configuration and everyday tool behavior.
 tags: [glacier, macos, user-guide]
 ---
@@ -57,6 +57,32 @@ candidate in a second model call before showing it. Missing user direction asks
 for input; review failure or cancellation does not return an unchecked draft.
 Both calls use the configured provider and count toward its usage.
 
+Use `/stance` to consider ways to respond to captured material. Optional
+considerations quote the source and tell the draft what to do. Select the ones
+you want to carry into the reply, then choose a stance. The linked draft still
+uses your configured model and goes through the same fidelity review. Existing
+saved stance results remain readable.
+
+## Paper
+
+Type `pa` then Tab, or `/paper` followed by author names, a year and title
+words. A DOI or arXiv ID also works. Use ↑/↓ to choose a paper and Tab to cycle
+through Citation + DOI, Citation, DOI and BibTeX. Return copies the selected
+format, and ⌘O opens the DOI online. Previously copied papers stay available offline.
+
+In **Settings → Tools & Data**, save an OpenAlex key for OpenAlex lookup. Crossref
+works without a key. You can supply a contact email for Crossref. Paper sends
+queries to the registries while you search. An optional model fallback only
+suggests a search when the registries find nothing. Enable Paper's automatic AI
+requests and choose a Paper Search model in **Connections** to use it.
+
+## Mail and Weather
+
+With macOS Accessibility enabled, Glacier can pick up text selected inside a
+received Apple Mail message. For Weather, enable location in **Tools & Data**
+to request your current location. The panel stays open while macOS asks for
+permission. You can also type a place, including in the source-only preview.
+
 
 ## Optional integrations
 
@@ -76,4 +102,4 @@ Turn off **Launch at login** in Glacier's Settings if enabled, then quit Glacier
 - `~/Library/Application Support/Glacier/` — settings, runs, indexes and local helper data.
 - `~/Library/Caches/Glacier/` and `~/Library/Logs/Glacier/` — cache and logs.
 
-If you saved API keys, use Keychain Access to inspect and remove only Glacier items under the service `local.Glacier.Development`. A preview launched with `--support-root` uses that explicitly chosen test root instead; inspect it before deleting it. User-selected search folders and output folders are separate from Glacier's app data.
+If you saved API keys, use Keychain Access to inspect and remove Glacier items under `local.Glacier.Development` and `local.Glacier.Development.OpenAlex`. A preview launched with `--support-root` uses that explicitly chosen test root instead; inspect it before deleting it. User-selected search folders and output folders are separate from Glacier's app data.

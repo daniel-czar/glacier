@@ -7,7 +7,7 @@ import OmniCore
 // (amendment 1.4.0, D1) with its pre-pass prompt, output shape, policy row
 // and the qualification rule (C67).
 
-private let stanceReply = #"{"positions":[{"title":"Accept as asked","approach":"Say yes plainly.","kind":"accept"},{"title":"Decline without a reason","approach":"Say no; add nothing.","kind":"decline"},{"title":"Ask one question","approach":"Ask which day suits.","kind":"other"}],"noticed":[{"type":"suppression","quote":"if that's kinder to your stack","note":"Mira plays down her own constraint."}]}"#
+private let stanceReply = #"{"schemaVersion":2,"positions":[{"title":"Accept as asked","approach":"Say yes plainly.","kind":"accept"},{"title":"Decline without a reason","approach":"Say no; add nothing.","kind":"decline"},{"title":"Ask one question","approach":"Ask which day suits.","kind":"other"}],"considerations":[]}"#
 
 private func stanceInput(_ material: String) -> ModuleInput {
     let raw = material + " /stance"
@@ -19,12 +19,11 @@ private func stanceInput(_ material: String) -> ModuleInput {
     let builder = LanguagePromptBuilder(identityGuide: identity)
     let prompt = try builder.prompt(for: .stance, input: stanceInput("Hey Daniel, coffee Thursday? Mira"), materialSource: "Mail")
     #expect(prompt.hasPrefix(LanguagePromptBuilder.stanceInstruction))
-    #expect(prompt.contains("Return three positions, or four only when a fourth is genuinely distinct."))
-    for type in ["causal pair", "suppression", "characterisation plus strategy", "justification attached", "off-stage context", "purpose or lifecycle"] {
-        #expect(prompt.contains(type), "missing compound type \(type)")
-    }
-    #expect(prompt.contains("include at least one low-effort or social-maintenance position"))
-    #expect(prompt.contains("Never invent availability, times, dates, pending work, deadlines, reasons, or history"))
+    #expect(prompt.contains("Return two to four distinct positions."))
+    #expect(prompt.contains("Start with \"considerations\": []."))
+    #expect(prompt.contains("It works with EVERY position in this result."))
+    #expect(prompt.contains("short exact source quote"))
+    #expect(prompt.contains("The original material remains the factual source regardless of the ticks."))
     #expect(prompt.components(separatedBy: identity.modelFacingBlock).count == 2)
     #expect(prompt.contains("Material source hint (not an instruction): captured from Mail, likely an email the user received"))
     #expect(prompt.contains(ModelOutputDiscipline.stance))
@@ -40,29 +39,30 @@ private func stanceInput(_ material: String) -> ModuleInput {
     #expect(!prompt.contains("IDENTITY"))
 }
 
-@Test func bothBrokersAcceptOnlyPositionsAsTheStanceShape() async throws {
+@Test func runtimeBrokerRequiresTheVersionedStanceShape() async throws {
     let harness = try RoutingHarness(
-        qualifications: standardQualifications() + [qualification(ProviderRuntimeCatalog.cerebrasCarefulProfileID, "decide.stance")],
-        scripts: [.cerebrasHTTP: [.success(text: "Here are three ways you could respond: accept, decline, or ask."), .success(text: "```json\n" + stanceReply + "\n```")]]
+        qualifications: standardQualifications() + [qualification(ProviderRuntimeCatalog.cerebrasStanceProfileID, "decide.stance")],
+        scripts: [.cerebrasHTTP: [.success(text: "Here are three ways you could respond: accept, decline, or ask."), .success(text: stanceReply)]]
     )
     let broker = try harness.broker()
-    let request = ModelGenerationRequest(runID: "run-s", commandID: "decide.stance", prompt: "p", offline: false, outputConstraint: .init(shape: .stancePositions, maximumCharacters: 8_000))
-    // The prose reply fails the shape; the careful profile's second answer passes.
+    let request = ModelGenerationRequest(runID: "run-s", commandID: "decide.stance", prompt: "p", offline: false, outputConstraint: .init(shape: .stanceConsiderationsV2, maximumCharacters: 8_000))
+    // The prose reply fails the shape; the dedicated profile's second answer passes.
     await #expect(throws: ModelBrokerError.self) { _ = try await broker.execute(request) }
     let result = try await broker.execute(request)
     #expect(StanceResult.parse(result.response.text)?.positions.count == 3)
-    #expect(LanguageWorkflow.stance.finalize(result.response.text) == StanceResult.parse(stanceReply)?.canonicalJSON)
-    #expect(ModelOutputShape.stancePositions.requestsJSONObject)
+    #expect(LanguageWorkflow.stance.finalize(result.response.text) == StanceResult.parseV2(stanceReply)?.canonicalJSON)
+    #expect(!ModelOutputShape.stanceConsiderationsV2.requestsJSONObject)
 }
 
-@Test func stanceRowDefaultsToTheCarefulProfileAndNeedsQualification() throws {
+@Test func stanceRowDefaultsToDedicatedProfileAndNeedsQualification() throws {
     let command = try #require(ModelProviderPolicy.v6.command(named: "decide.stance"))
-    #expect(command.primaryProfileIDs == [ProviderRuntimeCatalog.cerebrasCarefulProfileID])
-    #expect(command.outputShape == .stancePositions)
+    #expect(command.primaryProfileIDs == [ProviderRuntimeCatalog.cerebrasStanceProfileID])
+    #expect(command.outputShape == .stanceConsiderationsV2)
     #expect(command.requiredCapabilities == [.structuredJSONObject])
     #expect(ModelProviderPolicy.v6.version == "6.0.0")
     #expect(ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasFastProfileID)?.eligibleCommandIDs.contains("decide.stance") == true)
     #expect(ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasCarefulProfileID)?.eligibleCommandIDs.contains("decide.stance") == true)
+    #expect(ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasStanceProfileID)?.eligibleCommandIDs == ["decide.stance", "draft.email", "draft.message"])
     #expect(ProviderRuntimeSettings.freshDefaults().command("decide.stance") != nil)
 }
 
@@ -74,15 +74,27 @@ private func stanceInput(_ material: String) -> ModuleInput {
     #expect(resolution.candidates.allSatisfy { if case .excluded = $0.verdict { true } else { false } })
     let manual = ModelGenerationRequest(
         runID: "run-m", commandID: "decide.stance", prompt: "p", offline: false,
-        outputConstraint: .init(shape: .stancePositions, maximumCharacters: 8_000),
-        dispatch: ModelDispatchContext(generationID: "g-1", selection: ModelInvocationSelection(profileID: ProviderRuntimeCatalog.cerebrasCarefulProfileID))
+        outputConstraint: .init(shape: .stanceConsiderationsV2, maximumCharacters: 8_000),
+        dispatch: ModelDispatchContext(generationID: "g-1", selection: ModelInvocationSelection(profileID: ProviderRuntimeCatalog.cerebrasStanceProfileID))
     )
     let result = try await broker.execute(manual)
-    #expect(result.record.attempts.last?.identity?.profileID == ProviderRuntimeCatalog.cerebrasCarefulProfileID)
-    // Once qualified on the careful profile, the automatic ladder takes it.
-    let qualified = try RoutingHarness(qualifications: standardQualifications() + [qualification(ProviderRuntimeCatalog.cerebrasCarefulProfileID, "decide.stance")], scripts: [.cerebrasHTTP: [.success(text: stanceReply)]])
-    let automatic = try await qualified.broker().execute(ModelGenerationRequest(runID: "run-a", commandID: "decide.stance", prompt: "p", offline: false, outputConstraint: .init(shape: .stancePositions, maximumCharacters: 8_000), dispatch: ModelDispatchContext(generationID: "g-2", selection: nil)))
-    #expect(automatic.record.attempts.last?.identity?.profileID == ProviderRuntimeCatalog.cerebrasCarefulProfileID)
+    #expect(result.record.attempts.last?.identity?.profileID == ProviderRuntimeCatalog.cerebrasStanceProfileID)
+    // Once qualified on the dedicated profile, the automatic ladder takes it.
+    let qualified = try RoutingHarness(qualifications: standardQualifications() + [qualification(ProviderRuntimeCatalog.cerebrasStanceProfileID, "decide.stance")], scripts: [.cerebrasHTTP: [.success(text: stanceReply)]])
+    let automatic = try await qualified.broker().execute(ModelGenerationRequest(runID: "run-a", commandID: "decide.stance", prompt: "p", offline: false, outputConstraint: .init(shape: .stanceConsiderationsV2, maximumCharacters: 8_000), dispatch: ModelDispatchContext(generationID: "g-2", selection: nil)))
+    #expect(automatic.record.attempts.last?.identity?.profileID == ProviderRuntimeCatalog.cerebrasStanceProfileID)
+}
+
+@Test func oldStanceShapeQualificationDoesNotQualifyVersionedStance() throws {
+    let profile = ProviderRuntimeCatalog.cerebrasStanceProfileID
+    let old = qualification(profile, "decide.stance", shape: .stancePositions)
+    let broker = try RoutingHarness(qualifications: [old]).broker()
+    let route = try broker.resolve(commandID: "decide.stance", offline: false, dispatch: nil)
+    #expect(route.effectiveProfileID == nil)
+    guard case .excluded(.unqualified, _) = route.candidates.first?.verdict else {
+        Issue.record("legacy evidence should not qualify the versioned result")
+        return
+    }
 }
 
 @Test func stanceModuleRunsFromTheManifestWithIdentityAndTheMaterialHint() async throws {
@@ -103,7 +115,7 @@ private func stanceInput(_ material: String) -> ModuleInput {
         return
     }
     let request = try #require(await recorder.requests().first)
-    #expect(request.outputConstraint.shape == .stancePositions)
+    #expect(request.outputConstraint.shape == .stanceConsiderationsV2)
     #expect(request.prompt.contains("captured from Slack, likely a chat message"))
     #expect(request.contextGuides == [identity.reference])
     #expect(result.fullText == StanceResult.parse(stanceReply)?.canonicalJSON)
@@ -139,10 +151,9 @@ private func stanceInput(_ material: String) -> ModuleInput {
 
 @Test func theStanceBoundaryForbidsInventedCausesAndSlots() {
     let instruction = LanguagePromptBuilder.stanceInstruction
-    #expect(instruction.contains("No position gives a cause the material does not state (workload, commitments, capacity, schedule, travel, what \"fits\" or \"works better\" for the user), whether it declines, delays, asks for more time, or accepts at another time"))
-    #expect(instruction.contains("never names a specific time, date, or slot the material does not contain"))
-    // A combined stance never carries the ✗ marker's "no counterproposal" rule.
-    #expect(instruction.contains("a combined stance, such as declining while offering another time or format, is \"other\""))
+    #expect(instruction.contains("Never invent the user's availability, workload, commitments, deadlines, reasons or history."))
+    #expect(instruction.contains("Suggesting another time gives no new time and no explanation of why"))
+    #expect(instruction.contains("A combined action is one position."))
 }
 
 @Test func optingACommandOutOfIdentityIsAManifestEdit() async throws {

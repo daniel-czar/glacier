@@ -5,6 +5,7 @@ import GlacierConnections
 import GlacierModuleKit
 import GlacierPlatform
 import GlacierPronunciation
+import GlacierWorkspace
 import OmniPresentation
 import OmniCore
 import OmniModels
@@ -92,6 +93,11 @@ public final class GlacierSettingsController: NSWindowController {
             if groups[id]!.contains(where: { $0.networkRequirement == .remoteAI }) {
                 modules.append(toggle("Generate automatically while typing", value: settings.modules[id]?.automaticRequests ?? false) { value in owner.change { var item = $0.modules[id] ?? .init(); item.automaticRequests = value; $0.modules[id] = item } })
             }
+            if id == "paper", composition.paperKeys != nil {
+                modules.append(toggle("Suggest a search when the registries find nothing", value: settings.modules[id]?.automaticRequests ?? false) { value in
+                    owner.change { var item = $0.modules[id] ?? .init(); item.automaticRequests = value; $0.modules[id] = item }
+                })
+            }
         }
         pane("Modules", views: modules)
         pane("Connections", views: [label("Keys stay in Glacier's Keychain namespace. Saving is local. Using an online tool sends its input and captured selection to the provider you choose."), label("Loading connections…")])
@@ -149,6 +155,7 @@ public final class GlacierSettingsController: NSWindowController {
             guard let self, self.renderRevision == revision else { return }
             var rows = baseTools
             if let native = owner.native {
+                rows.append(contentsOf: self.paperRows(composition: composition, native: native))
                 let express = native.preferences.current
                 rows.append(label("Express", bold: true))
                 rows.append(label("Express uses its own language pair. Translate source and target settings above are independent."))
@@ -230,6 +237,59 @@ public final class GlacierSettingsController: NSWindowController {
         }
         if let selected, let item = tabs.tabViewItems.first(where: { $0.identifier as? String == selected }) { tabs.selectTabViewItem(item) }
     }
+    private func paperRows(composition: GlacierComposition, native: OmniNativeWorkspaceController) -> [NSView] {
+        guard let keys = composition.paperKeys else {
+            return [label("Paper", bold: true), label("Preview mode uses locally copied papers.")]
+        }
+        let secureField = NSSecureTextField()
+        secureField.placeholderString = "OpenAlex API key"
+        secureField.widthAnchor.constraint(greaterThanOrEqualToConstant: 250).isActive = true
+        var actions: [NSView] = [secureField, ActionButton("Save key") { [weak self, weak native] in
+            let key = secureField.stringValue
+            secureField.stringValue = ""
+            self?.changePaperConnection(composition: composition, native: native) { try keys.save(key) }
+        }]
+        let hasKey = keys.hasKey()
+        if hasKey {
+            actions.append(ActionButton("Remove key") { [weak self, weak native] in
+                self?.changePaperConnection(composition: composition, native: native) { try keys.remove() }
+            })
+        }
+        return [
+            label("Paper", bold: true),
+            label(hasKey ? "OpenAlex key saved in Glacier’s Keychain · untested" : "No OpenAlex key saved"),
+            row(actions),
+            ActionField(native.preferences.current.paperContactEmail ?? "", placeholder: "Crossref contact email (optional)") { [weak self, weak native] value in
+                guard let self, let native else { return }
+                let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                let email = trimmed.isEmpty ? nil : trimmed
+                guard native.preferences.current.paperContactEmail != email else { return }
+                self.changePaperConnection(composition: composition, native: native) {
+                    if let email {
+                        let parts = email.split(separator: "@", omittingEmptySubsequences: false)
+                        guard email.utf8.count <= 254, parts.count == 2, parts.allSatisfy({ !$0.isEmpty }),
+                              !email.unicodeScalars.contains(where: CharacterSet.whitespacesAndNewlines.union(.controlCharacters).contains)
+                        else { throw GlacierRuntimeError.unavailable("Enter a valid Crossref contact email or leave the field empty") }
+                    }
+                    try native.preferences.update { $0.paperContactEmail = email }
+                }
+            },
+            label("Online Paper searches send the query to OpenAlex and Crossref. Crossref receives the contact email if you enter one. The optional model suggestion uses your Paper Search choice in Connections after both registries return no matching papers.")
+        ]
+    }
+
+    private func changePaperConnection(composition: GlacierComposition, native: OmniNativeWorkspaceController?, _ change: () throws -> Void) {
+        do {
+            try change()
+            composition.snapshot.invalidatePaperRegistry()
+            if native?.visibleEphemeralToolID == "paper" { native?.dismissEphemeralTool(restoreFocus: false) }
+            showNotice("")
+            refresh()
+        } catch {
+            showError(error.localizedDescription)
+        }
+    }
+
     private func populateConnections(_ document: ConnectionsDocument) {
         guard let owner = desktop, let composition = owner.composition else { return }
         var views: [NSView] = [label("Online tools send their input to the selected provider. Keys are never exported. Saving credentials does not make a network request. After saving a key, choose a model below to enable its route.")]
@@ -290,6 +350,7 @@ public final class GlacierSettingsController: NSWindowController {
             choices.addItems(withTitles: availableProfiles.map { profile in
                 let recommended = ["draft.email", "draft.message"].contains(command.commandID)
                     && profile.id == ProviderRuntimeCatalog.cerebrasDraftProfileID
+                    || command.commandID == "decide.stance" && profile.id == ProviderRuntimeCatalog.cerebrasStanceProfileID
                 return profile.displayName + (recommended ? " (Recommended)" : "")
             })
             if let current = composition.snapshot.profile(command.commandID), let index = availableProfiles.firstIndex(where: { $0.id == current }) { choices.selectItem(at: index + 1) }

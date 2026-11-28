@@ -68,7 +68,8 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
         let home = OmniLayout.homeDirectory
         let paths = try GlacierPaths(home: home, supportOverride: supportOverride)
         let actions = GlacierHostActions()
-        let composition = try await GlacierComposition.make(paths: paths, home: home, hostActions: actions, additionalModules: additionalModules)
+        let composition = try await GlacierComposition.make(paths: paths, home: home, hostActions: actions,
+            additionalModules: additionalModules, paperKeys: preview ? nil : PaperKeychain())
         guard lifecycle.isActive else { _ = await composition.service.shutdown(); return }
         self.composition = composition
         launchManifestURL = paths.support.appendingPathComponent("manifest.json")
@@ -173,8 +174,17 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
             catch { report(error.localizedDescription) }
         }
         rebuildHelp()
-        focusObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self] _ in
-            MainActor.assumeIsolated { self?.keyActions?.invalidate(); self?.collect?.invalidate() }
+        focusObserver = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didActivateApplicationNotification, object: nil, queue: .main) { [weak self, weak native] notification in
+            let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+            let bundleIdentifier = app?.bundleIdentifier
+            let processIdentifier = app?.processIdentifier
+            MainActor.assumeIsolated {
+                self?.keyActions?.invalidate()
+                self?.collect?.invalidate()
+                if let processIdentifier {
+                    native?.handleWeatherApplicationActivation(bundleIdentifier: bundleIdentifier, processIdentifier: processIdentifier)
+                }
+            }
         }
         native.refreshActionAvailability()
         try await native.show()
@@ -230,6 +240,14 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
                 guard lifecycle.isActive else { _ = shortcuts?.stop(); return false }
                 saved = true
                 let current = candidate
+                if let native, let paper = native.paperTool {
+                    if current.modules["paper"]?.enabled == false {
+                        native.dismissEphemeralTool(restoreFocus: false)
+                    } else if (!old.ai.offline && current.ai.offline)
+                        || (old.modules["paper"]?.automaticRequests == true && current.modules["paper"]?.automaticRequests != true) {
+                        paper.session.cancelRemoteSearch()
+                    }
+                }
                 await composition.applyRuntimePolicy(current)
                 guard lifecycle.isActive else { return false }
                 keyEffects?.applySettings(current)

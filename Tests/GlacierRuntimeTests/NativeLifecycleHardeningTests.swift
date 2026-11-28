@@ -23,7 +23,8 @@ private struct LifecycleNoNetwork: ConnectionNetworkTransport {
 
 @MainActor
 private func lifecycleFixture(root: URL, selection: NativeSelectionCapture = NativeSelectionCapture(),
-                              presentsInterface: Bool = false) async throws -> (GlacierComposition, OmniNativeWorkspaceController) {
+                              presentsInterface: Bool = false,
+                              weatherSession: (@MainActor () -> OmniWeatherSession)? = nil) async throws -> (GlacierComposition, OmniNativeWorkspaceController) {
     _ = NSApplication.shared
     let home = root.appendingPathComponent("home")
     let paths = try GlacierPaths(home: home, supportOverride: root.appendingPathComponent("Glacier"))
@@ -34,8 +35,77 @@ private func lifecycleFixture(root: URL, selection: NativeSelectionCapture = Nat
         foreground: ForegroundArbitrator(allowedOverlays: ["omni-editing", "omni-attached", "omni-ephemeral", "omni-capture"]),
         presentsInterface: presentsInterface, selectionCapture: selection, notifications: RecordingOmniNotificationClient(availability: .unavailable(reason: "fixture")),
         ownsApplicationMenu: false, pasteboardWriter: { _ in }, restoreOrigin: {},
-        focusOrigin: FocusOriginTracker(frontmostProcessID: { nil }))
+        focusOrigin: FocusOriginTracker(frontmostProcessID: { nil }), weatherSessionFactory: weatherSession)
     return (composition, controller)
+}
+
+@MainActor
+private final class PendingWeatherConsent: OmniWeatherLocationProviding {
+    private var continuation: CheckedContinuation<WeatherPlace, any Error>?
+    private(set) var authorizationFocusTransition = false
+    var authorizationPending: Bool { continuation != nil }
+
+    func locate() async throws -> WeatherPlace {
+        authorizationFocusTransition = true
+        return try await withCheckedThrowingContinuation { continuation = $0 }
+    }
+
+    func acknowledgeAuthorizationFocus() { authorizationFocusTransition = false }
+
+    func cancel() {
+        continuation?.resume(throwing: CancellationError())
+        continuation = nil
+        authorizationFocusTransition = false
+    }
+
+    func deny() {
+        continuation?.resume(throwing: WeatherLocationFailure.denied)
+        continuation = nil
+    }
+}
+
+private enum WeatherConsentSequence: CaseIterable, Sendable {
+    case denyThenDeactivate, deactivateThenDeny, switchAway
+}
+
+@MainActor @Test(arguments: WeatherConsentSequence.allCases)
+private func weatherConsentSurvivesSystemPromptAndClosesForOtherApp(sequence: WeatherConsentSequence) async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("glacier-weather-consent-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let location = PendingWeatherConsent()
+    let (composition, controller) = try await lifecycleFixture(root: root, weatherSession: {
+        OmniWeatherSession(location: location,
+            geocode: { _, _ in throw CancellationError() }, forecast: { _ in throw CancellationError() })
+    })
+    defer { controller.stop() }
+    #expect(controller.beginWeather())
+    let weather = try #require(controller.weatherTool)
+    let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+    while !location.authorizationPending, ContinuousClock.now < deadline {
+        try await Task.sleep(for: .milliseconds(5))
+    }
+    try #require(location.authorizationPending)
+
+    if sequence == .denyThenDeactivate { location.deny() }
+    controller.handleApplicationDeactivation()
+    controller.handleWeatherApplicationActivation(bundleIdentifier: "com.apple.CoreLocationAgent", processIdentifier: 4242)
+    #expect(weather.session.isOpen)
+    #expect(controller.weatherTool === weather)
+
+    if sequence == .switchAway {
+        controller.handleWeatherApplicationActivation(bundleIdentifier: "com.apple.finder", processIdentifier: 4243)
+        #expect(!location.authorizationPending)
+    } else {
+        if sequence == .deactivateThenDeny { location.deny() }
+        controller.handleWeatherApplicationActivation(bundleIdentifier: Bundle.main.bundleIdentifier,
+            processIdentifier: ProcessInfo.processInfo.processIdentifier)
+        #expect(weather.session.isOpen)
+        #expect(!weather.session.isProtectingAuthorizationFocus)
+        controller.handleApplicationDeactivation()
+    }
+    #expect(controller.weatherTool == nil)
+    #expect(!weather.session.isOpen)
+    _ = await composition.service.shutdown()
 }
 
 @MainActor @Test func hiddenStatusItemKeepsSettingsShortcutInWorkspaceAndPad() async throws {
