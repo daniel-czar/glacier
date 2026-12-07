@@ -3,11 +3,14 @@ import Foundation
 @testable import OmniPresentation
 import Testing
 
-private func expressDescriptor(maximumInputCharacters: Int = 4_096) -> OmniEphemeralToolDescriptor {
+private func expressDescriptor(
+    maximumInputCharacters: Int = 4_096, maximumOutputCharacters: Int = 20_000
+) -> OmniEphemeralToolDescriptor {
     OmniEphemeralToolDescriptor(id: "express", title: "Express", subtitle: "Conversational English",
         inputPlaceholder: "Type English or German", emptyResultHint: "",
         routeTitle: "Express", resultStyle: .express,
-        maximumInputCharacters: maximumInputCharacters, debounce: .zero)
+        maximumInputCharacters: maximumInputCharacters,
+        maximumOutputCharacters: maximumOutputCharacters, debounce: .zero)
 }
 
 private let sampleOptions: [ExpressOption] = [
@@ -62,8 +65,15 @@ private actor ExpressTestProducer {
         sampleOptions[0], .init(group: .broader, phrase: sampleOptions[0].phrase, cue: "wider")
     ]))) == nil)
     #expect(!OmniExpressProjection.validOption(.init(group: .broader, phrase: "Fine", cue: "")))
-    #expect(!OmniExpressProjection.validOption(.init(group: .close, phrase: String(repeating: "x", count: 501), cue: "")))
-    #expect(!OmniExpressProjection.validOption(.init(group: .close, phrase: "Line\nbreak", cue: "")))
+    let longest = OmniExpressProjection.maximumPhraseLength
+    #expect(longest == 8_192 && OmniExpressProjection.maximumCueLength == 300)
+    #expect(OmniExpressProjection.validOption(.init(group: .close, phrase: String(repeating: "x", count: longest), cue: "")))
+    #expect(!OmniExpressProjection.validOption(.init(group: .close, phrase: String(repeating: "x", count: longest + 1), cue: "")))
+    #expect(OmniExpressProjection.validOption(.init(group: .close, phrase: "First paragraph.\n\nSecond paragraph.", cue: "")))
+    #expect(!OmniExpressProjection.validOption(.init(group: .close, phrase: "Carriage\rreturn", cue: "")))
+    #expect(OmniExpressProjection.validOption(.init(group: .broader, phrase: "Fine", cue: String(repeating: "c", count: 300))))
+    #expect(!OmniExpressProjection.validOption(.init(group: .broader, phrase: "Fine", cue: String(repeating: "c", count: 301))))
+    #expect(!OmniExpressProjection.validOption(.init(group: .broader, phrase: "Fine", cue: "one\ntwo")))
     #expect(!OmniExpressProjection.validPrefix([sampleOptions[2], sampleOptions[0]]))
     #expect(!OmniExpressProjection.validPrefix(Array(repeating: sampleOptions[0], count: 4)))
     let all = OmniExpressProjection.formatAll(valid)
@@ -79,6 +89,42 @@ private actor ExpressTestProducer {
     #expect(OmniExpressProjection.decodeStreaming(first + "\n" + broader + "\n") == [sampleOptions[0], sampleOptions[2]])
     let wrongVersion = try json(ExpressEvent(version: 2, event: .option, option: sampleOptions[1]))
     #expect(OmniExpressProjection.decodeStreaming(wrongVersion).isEmpty)
+}
+
+@Test func expressParagraphOptionsSurviveTheEventProtocol() throws {
+    let paragraph = ExpressOption(group: .close, phrase: "First paragraph.\n\nSecond paragraph.", cue: "")
+    let event = try json(ExpressEvent(event: .option, option: paragraph))
+    #expect(!event.contains("\n"))
+    #expect(OmniExpressProjection.decodeStreaming(event + "\n") == [paragraph])
+    let result = ExpressResult(options: [paragraph, sampleOptions[2]])
+    #expect(OmniExpressProjection.decodeFinal(try json(result)) == result)
+}
+
+@Test @MainActor
+func expressParagraphResultsStreamAndCompleteWithinTheExpressOutputCap() async throws {
+    _ = NSApplication.shared
+    let paragraph = String(repeating: "Ein Satz mit genug Inhalt für einen langen Absatz. ", count: 100)
+        .trimmingCharacters(in: .whitespaces)
+    let options: [ExpressOption] = (0..<6).map { index in
+        .init(group: index < 3 ? .close : .broader, phrase: "\(index). \(paragraph)\n\nZweiter Absatz.",
+              cue: index < 3 ? "" : "anderer Ton \(index)")
+    }
+    let events = try options.map { try json(ExpressEvent(event: .option, option: $0)) + "\n" }
+    #expect(events.joined().count > 20_000)
+    let input = "ein langer Absatz"
+    let producer = ExpressTestProducer()
+    let window = OmniEphemeralWindowController(
+        descriptor: expressDescriptor(maximumOutputCharacters: OmniExpressProjection.maximumEventCharacters),
+        producer: { input, delta in try await producer.run(input, delta: delta) },
+        presentsInterface: false)
+    window.show(input: input)
+    await awaitExpress { window.session.phase == .waiting }
+    for _ in 0..<1_000 { if await producer.hasStarted(input) { break }; await Task.yield() }
+    for event in events { await producer.emit(event, for: input) }
+    #expect(window.session.expressOptions == options)
+    await producer.finish(try json(ExpressResult(options: options)), for: input)
+    await awaitExpress { window.session.phase == .ready }
+    #expect(window.session.copyableOutput == options[0].phrase)
 }
 
 @Test @MainActor

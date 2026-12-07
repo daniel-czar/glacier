@@ -5,7 +5,23 @@ import OmniPresentation
 
 /// Express runs through the configured provider gateway. Its streamed JSON
 /// lines become display events; only a fully validated result becomes copyable.
+///
+/// The 4,096-character input is Express's only policy limit. Every output
+/// limit here is a guard against runaway provider output, sized so that a
+/// rewrite of the longest accepted input never fails for its length. Phrase
+/// and cue guards are the panel's own (`OmniExpressProjection`), so this
+/// producer and the panel cannot disagree. The completion token limit belongs
+/// to the selected model profile, not to this producer.
 public enum OmniExpressModelProducer {
+    /// Each meaning-anchor field. The prompt still asks for a compact anchor;
+    /// the anchor is internal, so only runaway length fails here.
+    static let maximumAnchorFieldLength = OmniExpressProjection.maximumPhraseLength
+    /// The whole answer: an anchor and six options at their guards, doubled
+    /// for JSON escaping, plus each line's keys. An answer whose every field is
+    /// within its guard is never rejected for its total length.
+    static let maximumAnswerCharacters = 2 * (4 * maximumAnchorFieldLength
+        + 6 * (OmniExpressProjection.maximumPhraseLength + OmniExpressProjection.maximumCueLength) + 7 * 128)
+
     public static func make(environment: GlacierWorkspaceEnvironment,
                             preferences: OmniPreferencesStore? = nil) -> OmniEphemeralProducer {
         return { text, onDelta in
@@ -24,16 +40,37 @@ public enum OmniExpressModelProducer {
                 }
                 try Task.checkCancellation()
                 return try finalResult(from: result.response.text)
-            } catch is CancellationError {
-                throw CancellationError()
-            } catch let error as ModelBrokerError {
-                if case .cancelled = error { throw CancellationError() }
-                throw EphemeralToolFailure("Express could not use the selected provider. Check its connection and profile in Settings.")
-            } catch is ExpressResultError {
-                throw EphemeralToolFailure("Express returned no usable alternatives. Edit the text to try again.")
             } catch {
-                throw EphemeralToolFailure("Express is unavailable. Edit the text to try again.")
+                throw failure(for: error)
             }
+        }
+    }
+
+    /// The panel-facing failure for an Express request. Length failures say
+    /// "too long"; provider and driver details never reach the panel.
+    static func failure(for error: any Error) -> any Error {
+        if error is CancellationError { return CancellationError() }
+        if let error = error as? ModelBrokerError {
+            if case .cancelled = error { return CancellationError() }
+            let attempts = error.record?.attempts ?? []
+            let failure = attempts.first(where: { $0.outcome == .failed })?.identity?.failure
+                ?? attempts.compactMap { $0.identity?.failure }.first
+            if failure == .contextOrOutputLimit {
+                return EphemeralToolFailure("Express output was too long and was cut off. Edit the text to try again.")
+            }
+            return EphemeralToolFailure("Express could not use the selected provider. Check its connection and profile in Settings.")
+        }
+        switch error as? ExpressResultError {
+        case .alternativeTooLong?:
+            return EphemeralToolFailure("Express returned an alternative that is too long. Edit the text to try again.")
+        case .cueTooLong?:
+            return EphemeralToolFailure("Express returned a cue that is too long. Edit the text to try again.")
+        case .anchorTooLong?:
+            return EphemeralToolFailure("Express returned a meaning anchor that is too long. Edit the text to try again.")
+        case .invalidOutput?:
+            return EphemeralToolFailure("Express returned no usable alternatives. Edit the text to try again.")
+        case nil:
+            return EphemeralToolFailure("Express is unavailable. Edit the text to try again.")
         }
     }
 
@@ -47,7 +84,7 @@ public enum OmniExpressModelProducer {
             prompt: prompt(languages: languages, outputMode: outputMode) + "\n\nUser text:\n" + text,
             offline: false,
             input: ModuleInput(canonicalText: "/express " + text, rawText: text, payloadText: text),
-            outputConstraint: .plainText(maximumCharacters: 16_000),
+            outputConstraint: .plainText(maximumCharacters: maximumAnswerCharacters),
             dispatch: .init(generationID: generationID,
                             selection: ModelInvocationSelection(profileID: profileID ?? ProviderRuntimeCatalog.cerebrasFastLowProfileID))
         )
@@ -72,18 +109,20 @@ public enum OmniExpressModelProducer {
     Then write one to three close options followed by one to three broader options, each as a separate JSON line with exactly these string keys:
     {"group":"close","phrase":"...","cue":"..."}
     {"group":"broader","phrase":"...","cue":"..."}
-    Aim for two useful options per group. A phrase is at most 500 characters and a cue at most 100. Close options preserve meaning, speech act, certainty, commitment, names, quantities, negation and timing. Their cue is empty unless a reading needs explanation. A cue cannot excuse a changed speech act or commitment: put that in the broader group and name the shift. Broader options offer a useful different move or emphasis and explain the shift in a short cue. Do not invent reasons, feelings, prior events or context. For ambiguous or slang input, name the chosen sense in each close cue. Never pad with duplicates.
+    Aim for two useful options per group. A cue is at most 100 characters. Close options preserve meaning, speech act, certainty, commitment, names, quantities, negation and timing. Their cue is empty unless a reading needs explanation. A cue cannot excuse a changed speech act or commitment: put that in the broader group and name the shift. Broader options offer a useful different move or emphasis and explain the shift in a short cue. Do not invent reasons, feelings, prior events or context. For ambiguous or slang input, name the chosen sense in each close cue. Never pad with duplicates.
     """
     }
 
     public static func finalResult(from text: String) throws -> String {
-        guard text.count <= 16_000 else { throw ExpressResultError.invalidOutput }
+        guard text.count <= maximumAnswerCharacters else { throw ExpressResultError.invalidOutput }
         let lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
-        guard (3...7).contains(lines.count), validAnchor(lines[0]) else { throw ExpressResultError.invalidOutput }
+        guard (3...7).contains(lines.count) else { throw ExpressResultError.invalidOutput }
+        if let failure = anchorFailure(lines[0]) { throw failure }
         var options: [ExpressOption] = []
         for line in lines.dropFirst() {
-            guard let option = validOptionLine(line),
-                  OmniExpressProjection.validPrefix(options + [option]) else { throw ExpressResultError.invalidOutput }
+            guard let option = validOptionLine(line) else { throw ExpressResultError.invalidOutput }
+            if let failure = lengthFailure(of: option) { throw failure }
+            guard OmniExpressProjection.validPrefix(options + [option]) else { throw ExpressResultError.invalidOutput }
             options.append(option)
         }
         let result = ExpressResult(options: options)
@@ -95,15 +134,20 @@ public enum OmniExpressModelProducer {
         return json
     }
 
-    static func validAnchor(_ line: String) -> Bool {
+    static func validAnchor(_ line: String) -> Bool { anchorFailure(line) == nil }
+
+    /// Nil for a valid meaning anchor. Like a phrase, an anchor field may keep
+    /// line breaks but never a carriage return or NUL.
+    static func anchorFailure(_ line: String) -> ExpressResultError? {
         guard let data = line.data(using: .utf8),
               let value = try? JSONSerialization.jsonObject(with: data) as? [String: String],
               Set(value.keys) == ["meaning", "force", "fixed", "ambiguity"],
-              let meaning = value["meaning"], !meaning.isEmpty, meaning.count < 500,
-              let force = value["force"], !force.isEmpty, force.count < 200,
-              let fixed = value["fixed"], fixed.count < 500,
-              let ambiguity = value["ambiguity"], ambiguity.count < 300 else { return false }
-        return true
+              let meaning = value["meaning"], !meaning.isEmpty,
+              let force = value["force"], !force.isEmpty else { return .invalidOutput }
+        let forbidden = CharacterSet(charactersIn: "\r\0")
+        guard value.values.allSatisfy({ $0.rangeOfCharacter(from: forbidden) == nil }) else { return .invalidOutput }
+        guard value.values.allSatisfy({ $0.count <= maximumAnchorFieldLength }) else { return .anchorTooLong }
+        return nil
     }
 
     static func validOptionLine(_ line: String) -> ExpressOption? {
@@ -112,11 +156,24 @@ public enum OmniExpressModelProducer {
               Set(value.keys) == ["group", "phrase", "cue"] else { return nil }
         return try? JSONDecoder().decode(ExpressOption.self, from: data)
     }
+
+    /// The panel's own guards, checked before its other rules so that a
+    /// length failure says so.
+    static func lengthFailure(of option: ExpressOption) -> ExpressResultError? {
+        if option.phrase.count > OmniExpressProjection.maximumPhraseLength { return .alternativeTooLong }
+        if option.cue.count > OmniExpressProjection.maximumCueLength { return .cueTooLong }
+        return nil
+    }
 }
 
-public enum ExpressResultError: Error { case invalidOutput }
+public enum ExpressResultError: Error, Equatable {
+    case invalidOutput
+    case alternativeTooLong
+    case cueTooLong
+    case anchorTooLong
+}
 
-private actor ExpressStreamProjection {
+actor ExpressStreamProjection {
     private var pending = ""
     private var options: [ExpressOption] = []
     private var sawAnchor = false
@@ -125,7 +182,7 @@ private actor ExpressStreamProjection {
     func ingest(_ delta: String) -> [String] {
         guard !invalid else { return [] }
         pending += delta
-        guard pending.count <= 16_000 else { invalid = true; return [] }
+        guard pending.count <= OmniExpressModelProducer.maximumAnswerCharacters else { invalid = true; return [] }
         var events: [String] = []
         while let newline = pending.firstIndex(of: "\n") {
             let line = String(pending[..<newline])

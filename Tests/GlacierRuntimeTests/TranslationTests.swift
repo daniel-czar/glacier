@@ -1,6 +1,7 @@
 import Foundation
 import OmniCore
 import OmniModels
+import OmniPresentation
 import Testing
 @testable import GlacierWorkspace
 
@@ -73,4 +74,118 @@ import Testing
     let defaultTranslation = try LanguagePromptBuilder().prompt(for: .translation,
         input: ModuleInput(canonicalText: "/translate Hallo", rawText: "Hallo", payloadText: "Hallo"))
     #expect(defaultTranslation.contains("Translate into English (en)"))
+}
+
+private func expressLine(_ fields: [String: String]) throws -> String {
+    String(decoding: try JSONEncoder().encode(fields), as: UTF8.self)
+}
+
+private func expressAnswer(meaning: String = "I do not know", phrase: String = "I don't know.",
+                           cue: String = "focuses on ability to answer") throws -> String {
+    try [
+        expressLine(["meaning": meaning, "force": "statement of uncertainty", "fixed": "", "ambiguity": ""]),
+        expressLine(["group": "close", "phrase": phrase, "cue": ""]),
+        expressLine(["group": "broader", "phrase": "I can't answer that.", "cue": cue]),
+    ].joined(separator: "\n")
+}
+
+private func expressFailureMessage(_ error: any Error) -> String? {
+    (OmniExpressModelProducer.failure(for: error) as? EphemeralToolFailure)?.userMessage
+}
+
+@Test func expressOutputGuardsMatchThePanelAndSayTooLong() throws {
+    let longest = OmniExpressProjection.maximumPhraseLength
+    #expect(longest == 8_192 && OmniExpressProjection.maximumCueLength == 300)
+    #expect(OmniExpressModelProducer.maximumAnchorFieldLength == longest)
+    #expect(try OmniExpressModelProducer.finalResult(from: expressAnswer(phrase: String(repeating: "x", count: longest)))
+        .contains(String(repeating: "x", count: longest)))
+    #expect(throws: ExpressResultError.alternativeTooLong) {
+        _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(phrase: String(repeating: "x", count: longest + 1)))
+    }
+    let paragraphs = try OmniExpressModelProducer.finalResult(from: expressAnswer(phrase: "First paragraph.\n\nSecond paragraph."))
+    #expect(OmniExpressProjection.decodeFinal(paragraphs)?.options.first?.phrase == "First paragraph.\n\nSecond paragraph.")
+    #expect(throws: ExpressResultError.invalidOutput) {
+        _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(phrase: "Carriage\rreturn"))
+    }
+    _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(cue: String(repeating: "c", count: 300)))
+    #expect(throws: ExpressResultError.cueTooLong) {
+        _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(cue: String(repeating: "c", count: 301)))
+    }
+    #expect(throws: ExpressResultError.invalidOutput) {
+        _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(cue: "one\ntwo"))
+    }
+    // The anchor stays internal: it may run long and keep line breaks, but
+    // never a carriage return or NUL.
+    _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(meaning: String(repeating: "m", count: longest)))
+    _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(meaning: "First idea.\nSecond idea."))
+    #expect(throws: ExpressResultError.anchorTooLong) {
+        _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(meaning: String(repeating: "m", count: longest + 1)))
+    }
+    for banned in ["First\ridea.", "First\0idea."] {
+        #expect(throws: ExpressResultError.invalidOutput) {
+            _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(meaning: banned))
+        }
+    }
+}
+
+@Test func expressLongestInputRewrittenSixWaysFitsEveryGuard() async throws {
+    // German output for a 4,096-character English source runs about a third longer.
+    let phrase = String(repeating: "Wort ", count: 1_100).trimmingCharacters(in: .whitespaces)
+    #expect(4_096 < phrase.count && phrase.count < OmniExpressProjection.maximumPhraseLength)
+    let lines = try [expressLine(["meaning": phrase, "force": "statement", "fixed": phrase, "ambiguity": ""])]
+        + (0..<6).map { index in
+            try expressLine(["group": index < 3 ? "close" : "broader", "phrase": "\(index) \(phrase)",
+                             "cue": index < 3 ? "" : String(repeating: "Ton", count: 100)])
+        }
+    let answer = lines.joined(separator: "\n")
+    #expect(answer.count > 16_000)
+    #expect(answer.count <= OmniExpressModelProducer.maximumAnswerCharacters)
+    let final = try OmniExpressModelProducer.finalResult(from: answer)
+    let result = try #require(OmniExpressProjection.decodeFinal(final))
+    #expect(result.options.count == 6)
+    #expect(final.count <= OmniExpressProjection.maximumEventCharacters)
+
+    let stream = ExpressStreamProjection()
+    var events: [String] = []
+    var rest = Substring(answer + "\n")
+    while !rest.isEmpty {
+        events += await stream.ingest(String(rest.prefix(97)))
+        rest = rest.dropFirst(97)
+    }
+    #expect(OmniExpressProjection.decodeStreaming(events.joined()) == result.options)
+    #expect(events.joined().count <= OmniExpressProjection.maximumEventCharacters)
+}
+
+@Test func expressRequestDescriptorAndFailuresFollowTheLengthRule() throws {
+    let request = OmniExpressModelProducer.request(text: "Hello")
+    #expect(request.outputConstraint.maximumCharacters == OmniExpressModelProducer.maximumAnswerCharacters)
+    #expect(request.outputConstraint.maximumCharacters > 6 * OmniExpressProjection.maximumPhraseLength)
+    #expect(request.prompt.contains("A cue is at most 100 characters."))
+    #expect(!request.prompt.contains("A phrase is at most"))
+    #expect(request.prompt.contains("Keep meaning and fixed below 500 characters, force below 200, ambiguity below 300."))
+    let descriptor = OmniEphemeralToolKind.express.descriptor
+    #expect(descriptor.maximumInputCharacters == 4_096)
+    #expect(descriptor.maximumOutputCharacters == OmniExpressProjection.maximumEventCharacters)
+
+    #expect(expressFailureMessage(ExpressResultError.alternativeTooLong)
+        == "Express returned an alternative that is too long. Edit the text to try again.")
+    #expect(expressFailureMessage(ExpressResultError.cueTooLong)
+        == "Express returned a cue that is too long. Edit the text to try again.")
+    #expect(expressFailureMessage(ExpressResultError.anchorTooLong)
+        == "Express returned a meaning anchor that is too long. Edit the text to try again.")
+    #expect(expressFailureMessage(ExpressResultError.invalidOutput)
+        == "Express returned no usable alternatives. Edit the text to try again.")
+    func brokerFailure(_ kind: ModelFailureKind) -> ModelBrokerError {
+        .failed(ModelExecutionRecord(runtimePolicyVersion: "6.0.0", commandID: "express.alternatives", runID: "r", offline: false, attempts: [
+            .init(providerID: "cerebras/cerebras-fast-low", providerClass: .fastHosted, outcome: .failed, detail: "failed",
+                  identity: .init(attemptID: "g#1", profileID: "cerebras-fast-low", profileRevision: 1, connectionID: "cerebras",
+                                  driverID: .cerebrasHTTP, expectedAuthRoute: .cerebrasAPIKey, requestedModel: "qwen-3.8-27b",
+                                  failure: kind)),
+        ]))
+    }
+    #expect(expressFailureMessage(brokerFailure(.contextOrOutputLimit))
+        == "Express output was too long and was cut off. Edit the text to try again.")
+    #expect(expressFailureMessage(brokerFailure(.timeout))
+        == "Express could not use the selected provider. Check its connection and profile in Settings.")
+    #expect(OmniExpressModelProducer.failure(for: CancellationError()) is CancellationError)
 }

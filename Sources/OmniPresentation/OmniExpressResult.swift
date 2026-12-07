@@ -78,14 +78,29 @@ public enum OmniExpressProjection {
         return result
     }
 
+    /// Runaway guards sized to Express's 4,096-character input, which is its
+    /// only policy limit: a rewrite of the longest accepted input never fails
+    /// for its length. `OmniExpressModelProducer` checks these same values
+    /// first, so it reports a length failure with its own "too long" message
+    /// and is never stricter than this projection.
+    public static let maximumPhraseLength = 8_192
+    public static let maximumCueLength = 300
+    /// The Express panel's output cap: its accumulated option-event text and
+    /// final result for six options at the guards, doubled for JSON escaping,
+    /// plus each event's envelope. The 20,000-character default would cut off
+    /// a rewritten paragraph.
+    public static let maximumEventCharacters = 6 * 2 * (maximumPhraseLength + maximumCueLength + 128)
+
     public static func validOption(_ option: ExpressOption) -> Bool {
         let phrase = option.phrase.trimmingCharacters(in: .whitespacesAndNewlines)
         let cue = option.cue.trimmingCharacters(in: .whitespacesAndNewlines)
-        let forbidden = CharacterSet(charactersIn: "\r\n\0")
-        guard !phrase.isEmpty, phrase == option.phrase, option.phrase.count <= 500,
-              option.cue.count <= 100, option.cue == cue,
-              option.phrase.rangeOfCharacter(from: forbidden) == nil,
-              option.cue.rangeOfCharacter(from: forbidden) == nil else { return false }
+        // A phrase may keep the source's line breaks; a cue stays on one line.
+        let forbiddenInPhrase = CharacterSet(charactersIn: "\r\0")
+        let forbiddenInCue = CharacterSet(charactersIn: "\r\n\0")
+        guard !phrase.isEmpty, phrase == option.phrase, option.phrase.count <= maximumPhraseLength,
+              option.cue.count <= maximumCueLength, option.cue == cue,
+              option.phrase.rangeOfCharacter(from: forbiddenInPhrase) == nil,
+              option.cue.rangeOfCharacter(from: forbiddenInCue) == nil else { return false }
         return option.group == .close || !cue.isEmpty
     }
 

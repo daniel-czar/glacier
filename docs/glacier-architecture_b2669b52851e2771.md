@@ -4,7 +4,7 @@ alias: raven crumble start any tiny review
 kind: architecture
 title: Glacier architecture
 created: '2026-11-02'
-updated: '2026-11-28'
+updated: '2026-12-07'
 tags:
 - glacier
 - macos
@@ -90,6 +90,8 @@ owner-bound composition keeps its existing setup path.
 ## Express output
 
 `OmniCore` stores an Express-only primary/secondary language pair and output mode in native preferences. `GlacierRuntime` exposes these choices in Tools & Data. The `GlacierWorkspace` Express producer reads one preference snapshot per request and puts the selected language rule into its provider prompt. Primary mode offers alternatives in the primary language even when the input already uses it; paired mode sends primary-language input to secondary and other input to primary. The result protocol remains the same.
+
+Length limits follow one rule: Express is for sentences first but also serves paragraphs, so the 4,096-character input limit is its only policy limit. Every output limit is a guard against runaway provider output, sized so that a rewrite of the longest accepted input never fails for its length. `OmniExpressProjection` owns the phrase guard (8,192 characters, line breaks allowed) and the cue guard (300 characters on one line; the prompt still asks for 100). The `GlacierWorkspace` producer validates options with those same guards and allows each meaning-anchor field up to 8,192 characters, so the producer and the panel cannot disagree. A length failure says "too long", including a completion cut off at the profile's output token limit. The panel displays up to `maximumEventCharacters` (103,440) characters of event text, sized to six options at the guards. The completion token limit belongs to the selected model profile, not to Express; the default `cerebras-fast-low` profile is shared with Translate, so a long paragraph can still reach that limit. Fixed 500-character output limits were rejected because they made the 4,096-character input unreachable for paragraphs and failed with a message that never mentioned length. Lowering the input limit to sentence length was rejected because it removes paragraph use.
 
 The validated final result is required before either copy action. Return and the round button copy the selected phrase alone, then close; ⌘⇧C retains that selected-copy behavior. Option+Return is the secondary Copy all action and includes group headings and cues. This supersedes the earlier C90 Return-as-Copy-all behavior. Pending manual input still uses Return or the round button to generate; Option+Return never generates.
 

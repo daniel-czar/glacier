@@ -80,6 +80,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
                 emptyResultHint: "Close and broader ways to say it appear as you type.",
                 routeTitle: "Express", routeProviderLabel: "Provider", resultStyle: .express,
                 maximumInputCharacters: 4_096,
+                maximumOutputCharacters: OmniExpressProjection.maximumEventCharacters,
                 abbreviation: "ex"
             )
         case .emoji:

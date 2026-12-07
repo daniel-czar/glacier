@@ -122,6 +122,8 @@ public final class OmniExpressOptionRow: NSView {
     }
 
     private func measuredTextHeight(_ label: NSTextField, width: CGFloat) -> CGFloat {
-        max(label.font?.pointSize ?? 12, ceil(label.sizeThatFits(NSSize(width: width, height: 2_000)).height))
+        // A paragraph-length phrase can wrap past 2,000 points; the results
+        // scroll view, not this measurement, bounds what is visible.
+        max(label.font?.pointSize ?? 12, ceil(label.sizeThatFits(NSSize(width: width, height: 100_000)).height))
     }
 }
