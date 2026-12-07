@@ -29,8 +29,16 @@ uv run --offline --no-project python Scripts/run_tests.py -- -j 4
 swift run --disable-index-store glacier-example
 ```
 
-The test wrapper checks that Swift Testing reaches its final total; its AppKit
-run-loop guard is test-only. Keep default tests synthetic: use temporary state,
+Run tests through the wrapper rather than bare `swift test`. It runs AppKit
+tests serially, and it fails if any test bundle starts a Swift Testing run
+without printing that run's final total: a worker can exit with status 0
+partway through, and SwiftPM then counts it as passing. Its AppKit run-loop
+guard is test-only. Click buttons in tests with `clickWithoutEventLoop()`,
+never `performClick(_:)`: its nested event loop starts AppKit's event thread,
+which then stops the main run loop on each window-server event and can end
+the worker early.
+
+Keep default tests synthetic: use temporary state,
 fake transports and platform effects. Do not use personal API keys, live
 provider calls, another app installation, real clipboard capture or global
 shortcuts as test fixtures. If you change the Python pronunciation helper or

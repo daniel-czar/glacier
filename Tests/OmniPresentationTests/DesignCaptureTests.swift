@@ -181,7 +181,7 @@ private func scratchParser() throws -> OmniParser {
         try writePNG(hover, name: "annotations-hover-\(suffix)", appearance: appearance, directory: out)
         controller.closeAnnotationPanels()
 
-        controller.notesButton.performClick(nil)
+        controller.notesButton.clickWithoutEventLoop()
         let overview = try #require(controller.annotationOverviewPanel?.contentView)
         let secondRow = try #require(viewWithIdentifier("omni.annotation.overview-row.1", in: overview))
         let mouseEnter = try #require(NSEvent.enterExitEvent(

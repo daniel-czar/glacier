@@ -36,7 +36,7 @@ private func polishAnnotationFixture() throws -> (OmniCommandPadViewController, 
     #expect(remove.frame.width == 22 && remove.frame.height == 22)
     try polishCapture(root, name: "annotation-polish-short-hover-light", appearance: .aqua)
     try polishCapture(root, name: "annotation-polish-short-hover-dark", appearance: .darkAqua)
-    remove.performClick(nil)
+    remove.clickWithoutEventLoop()
     #expect(pad.annotations.isEmpty)
 }
 

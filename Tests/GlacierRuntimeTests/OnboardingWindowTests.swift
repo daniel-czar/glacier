@@ -154,13 +154,13 @@ private func expectVisibleHeader(in image: NSBitmapImageRep, step: GlacierOnboar
                                      isARepeat: false, keyCode: keyCode))
     }
 
-    recorder.performClick(nil)
+    recorder.clickWithoutEventLoop()
     recorder.keyDown(with: try event(53))
     #expect(recorded == nil)
-    recorder.performClick(nil)
+    recorder.clickWithoutEventLoop()
     recorder.keyDown(with: try event(48))
     #expect(recorded == nil)
-    recorder.performClick(nil)
+    recorder.clickWithoutEventLoop()
     recorder.keyDown(with: try event(49, .option))
     #expect(recorded?.keyCode == 49)
     #expect(recorded?.modifiers == [.option])

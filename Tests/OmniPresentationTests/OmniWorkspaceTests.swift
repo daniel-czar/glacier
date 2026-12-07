@@ -95,7 +95,7 @@ private func workspaceView(in view: NSView, identifier: String) -> NSView? {
     let content = try #require(workspace.workspacePanel.contentView)
     // The result text keeps ⌘A/⌘C in the resident host, which has no Edit menu.
     #expect(workspaceView(in: content, identifier: "omni.workspace.version-result") is OmniSelectableTextView)
-    try #require(workspaceButton(in: content, identifier: "omni.workspace.run.run-1")).performClick(nil)
+    try #require(workspaceButton(in: content, identifier: "omni.workspace.run.run-1")).clickWithoutEventLoop()
     #expect(selectedRun == run.id)
     // The version strip (C35): pills naming each operation, latest selected.
     let latestPill = try #require(workspaceButton(in: content, identifier: "omni.workspace.version.2") as? OmniVersionPill)
@@ -104,9 +104,9 @@ private func workspaceView(in view: NSView, identifier: String) -> NSView? {
     #expect(!olderPill.isSelected)
     #expect(latestPill.title == "v2 continue")
     #expect(olderPill.title == "v1 initial")
-    olderPill.performClick(nil)
+    olderPill.clickWithoutEventLoop()
     #expect(selectedVersion == older.number)
-    try #require(workspaceButton(in: content, identifier: "omni.workspace.continue")).performClick(nil)
+    try #require(workspaceButton(in: content, identifier: "omni.workspace.continue")).clickWithoutEventLoop()
     workspace.copySelectedResult()
     #expect(continued?.0 == run.id)
     #expect(continued?.1 == older.number)
@@ -118,7 +118,7 @@ private func workspaceView(in view: NSView, identifier: String) -> NSView? {
     #expect(toolbarItems.contains("omni.workspace.toolbar.new"))
     // The input sits behind a disclosure once there is a result.
     #expect(workspaceView(in: content, identifier: "omni.workspace.version-input") == nil)
-    try #require(workspaceButton(in: content, identifier: "omni.workspace.input-disclosure")).performClick(nil)
+    try #require(workspaceButton(in: content, identifier: "omni.workspace.input-disclosure")).clickWithoutEventLoop()
     let disclosedInput = try #require(workspaceView(in: content, identifier: "omni.workspace.version-input") as? NSTextView)
     #expect(disclosedInput.string == older.inputText)
 
@@ -130,7 +130,7 @@ private func workspaceView(in view: NSView, identifier: String) -> NSView? {
     let pendingInput = try #require(workspaceView(in: content, identifier: "omni.workspace.version-input") as? NSTextView)
     #expect(!pendingContinue.isEnabled)
     #expect(pendingInput.string == "/shorter please")
-    try #require(workspaceButton(in: content, identifier: "omni.workspace.cancel-pending")).performClick(nil)
+    try #require(workspaceButton(in: content, identifier: "omni.workspace.cancel-pending")).clickWithoutEventLoop()
     #expect(cancelled == run.id)
 
     workspace.displayResult(runID: run.id, title: run.title, status: "running", versions: [], selectedVersion: 0, submittedInput: "/email awaiting result", canCancel: true)
@@ -169,8 +169,8 @@ private func workspaceView(in view: NSView, identifier: String) -> NSView? {
     workspace.onSubmit = { submission = ($0, $1) }
     workspace.onDiscardDraft = { discarded = ($0, $1) }
     let content = try #require(workspace.workspacePanel.contentView)
-    try #require(workspaceButton(in: content, identifier: "omni.workspace.apply")).performClick(nil)
-    try #require(workspaceButton(in: content, identifier: "omni.workspace.discard-draft")).performClick(nil)
+    try #require(workspaceButton(in: content, identifier: "omni.workspace.apply")).clickWithoutEventLoop()
+    try #require(workspaceButton(in: content, identifier: "omni.workspace.discard-draft")).clickWithoutEventLoop()
     #expect(submission?.0 == workspace.editor.string)
     #expect(submission?.1 == .commandEnterAttach)
     #expect(discarded?.0 == "run-1")

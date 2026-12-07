@@ -81,7 +81,7 @@ private func resizeWorkspaceToMinimum(_ workspace: OmniWorkspace) {
     #expect(strip.contentView.bounds.intersects(first.frame))
     var requestedVersion: Int?
     workspace.onSelectVersion = { requestedVersion = $0 }
-    first.performClick(nil)
+    first.clickWithoutEventLoop()
     #expect(requestedVersion == 1)
     #expect(polishView("omni.workspace.version-result", in: detail) is OmniSelectableTextView)
     let disclosure = try #require(polishView("omni.workspace.input-disclosure", in: detail))
@@ -233,7 +233,7 @@ private func resizeWorkspaceToMinimum(_ workspace: OmniWorkspace) {
 
     var selected: String?
     workspace.onSelectRun = { selected = $0 }
-    button.performClick(nil)
+    button.clickWithoutEventLoop()
     #expect(selected == row.id)
 }
 

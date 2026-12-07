@@ -260,7 +260,7 @@ private func footer(_ text: String, route: OmniPadRoute? = OmniPadRoute(provider
     pad.loadView()
     pad.setModelChoices([OmniModelChoice(id: "claude-capable", label: "Claude Sonnet medium")])
     pad.selectModelProfile(id: "claude-capable")
-    pad.clearModelButton.performClick(nil)
+    pad.clearModelButton.clickWithoutEventLoop()
     #expect(pad.selectedModelProfileID == nil)
     #expect(pad.modelOverrideLabel.isHidden && pad.clearModelButton.isHidden)
     pad.selectModelProfile(id: "claude-capable")
@@ -355,7 +355,7 @@ private func footer(_ text: String, route: OmniPadRoute? = OmniPadRoute(provider
     #expect(controller.provenanceChip.provenance?.label == "From Mail “Mira Chen”")
     #expect(controller.wordCountLabel.stringValue == "40 words")
     #expect(controller.provenanceChip.accessibilityLabel()?.contains("From Mail “Mira Chen”") == true)
-    controller.provenanceChip.performClick(nil)
+    controller.provenanceChip.clickWithoutEventLoop()
     #expect(cleared == 1)
 
     controller.setProvenance(OmniPadProvenance(source: "Notes", wordCount: 1))

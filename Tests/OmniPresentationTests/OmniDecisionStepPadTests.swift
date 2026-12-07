@@ -405,7 +405,7 @@ private let mail = "Hey Daniel — coffee Thursday?\nI can do 15:30 near the off
     }
     let root = try #require(workspace.workspacePanel.contentView)
     let disclosure = try #require(find("omni.workspace.input-disclosure", in: root) as? NSButton)
-    disclosure.performClick(nil)
+    disclosure.clickWithoutEventLoop()
     let line = try #require(find("omni.workspace.request-notes", in: root) as? NSTextField)
     #expect(line.stringValue == "Whole request · Accept as asked · suggested")
 }

@@ -2,12 +2,14 @@
 # /// script
 # requires-python = ">=3.12"
 # ///
-"""Run Swift tests with the macOS async-main guard and require a final total.
+"""Run Swift tests with the macOS async-main guard and require every final total.
 
 Usage: uv run --offline --no-project python Scripts/run_tests.py
 Append SwiftPM arguments after --, for example -- --filter OmniPresentationTests.
 The guard is compiled in the normal .build directory and never packaged.
 Tests run serially because AppKit tests share the process application/menu.
+Each test bundle that starts a Swift Testing run must print its final total:
+a worker that exits early, even with status 0, fails the run.
 """
 
 from __future__ import annotations
@@ -87,18 +89,26 @@ def main() -> int:
         stderr=subprocess.STDOUT,
         text=True,
     )
-    completed = False
+    # SwiftPM runs one worker per test bundle. A worker can exit 0 before Swift
+    # Testing finishes (an AppKit stop of the async-main run loop does this), and
+    # SwiftPM then counts it as passing, so pair each start with a total.
+    started = 0
+    totals = 0
     assert process.stdout is not None
     for line in process.stdout:
         sys.stdout.write(line)
+        if re.search(r"Test run started\.", line):
+            started += 1
         if re.search(r"Test run with \d+ tests?\b.*\b(?:passed|failed)\b", line):
-            completed = True
+            totals += 1
     return_code = process.wait()
     if return_code != 0:
         return return_code
-    if not completed:
+    if totals == 0 or totals != started:
+        sys.stdout.flush()
         print(
-            "Glacier test run incomplete: Swift Testing printed no final total.",
+            "Glacier test run incomplete: "
+            f"{started} Swift Testing runs started, {totals} printed a final total.",
             file=sys.stderr,
         )
         return 2

@@ -122,7 +122,7 @@ import Testing
     }
     var submitted: String?
     pad.onSubmit = { value, _ in submitted = value }
-    pad.runButton.performClick(nil)
+    pad.runButton.clickWithoutEventLoop()
     #expect(submitted == canonical)
 }
 

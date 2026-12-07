@@ -266,7 +266,7 @@ private func captureClipboardView(_ view: NSView, name: String) throws {
     try captureClipboardView(view, name: "picker")
 
     board.clearContents(); board.setString("untouched", forType: .string)
-    paste.performClick(nil)
+    paste.clickWithoutEventLoop()
     try await Task.sleep(for: .milliseconds(100))
     #expect(board.string(forType: .string) == "untouched")
     #expect(controller.isVisible)
