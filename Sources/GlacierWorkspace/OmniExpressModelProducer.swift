@@ -11,7 +11,9 @@ import OmniPresentation
 /// rewrite of the longest accepted input never fails for its length. Phrase
 /// and cue guards are the panel's own (`OmniExpressProjection`), so this
 /// producer and the panel cannot disagree. The completion token limit belongs
-/// to the selected model profile, not to this producer.
+/// to the selected model profile, not to this producer: the default
+/// `cerebras-express` profile allows 16,384 tokens, and choosing a Cerebras
+/// Qwen model for all tools saves that profile as Express's route.
 public enum OmniExpressModelProducer {
     /// Each meaning-anchor field. The prompt still asks for a compact anchor;
     /// the anchor is internal, so only runaway length fails here.
@@ -29,8 +31,11 @@ public enum OmniExpressModelProducer {
                 throw EphemeralToolFailure("Express needs a configured language provider.")
             }
             let chosen = preferences?.current ?? OmniPreferences()
+            // The remembered all-tools choice maps like a saved one.
             let profile = environment.profileID("express.alternatives")
-                ?? chosen.ephemeralProfileID
+                ?? chosen.ephemeralProfileID.map {
+                    ProviderRuntimeCatalog.profileID(for: "express.alternatives", choosingForAllTools: $0)
+                }
             let request = request(text: text, profileID: profile,
                                   languages: chosen.expressLanguages, outputMode: chosen.expressOutputMode)
             let stream = ExpressStreamProjection()
@@ -86,7 +91,7 @@ public enum OmniExpressModelProducer {
             input: ModuleInput(canonicalText: "/express " + text, rawText: text, payloadText: text),
             outputConstraint: .plainText(maximumCharacters: maximumAnswerCharacters),
             dispatch: .init(generationID: generationID,
-                            selection: ModelInvocationSelection(profileID: profileID ?? ProviderRuntimeCatalog.cerebrasFastLowProfileID))
+                            selection: ModelInvocationSelection(profileID: profileID ?? ProviderRuntimeCatalog.cerebrasExpressProfileID))
         )
     }
 

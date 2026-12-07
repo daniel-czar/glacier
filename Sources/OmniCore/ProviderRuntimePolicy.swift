@@ -112,7 +112,7 @@ public extension ModelProviderPolicy {
             ),
             .init(
                 commandID: "express.alternatives",
-                primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasFastLowProfileID],
+                primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasExpressProfileID],
                 fallbackProfileIDs: [ProviderRuntimeCatalog.cerebrasFastProfileID, ProviderRuntimeCatalog.openRouterGPTOSSProfileID],
                 offlineProfileIDs: [],
                 requiredCapabilities: [.plainText],
@@ -166,6 +166,10 @@ public enum ProviderRuntimeCatalog {
     /// Qwen 3.8 27B with low reasoning: the live translation tool (Hyper+L)
     /// selects it explicitly; no automatic ladder contains it.
     public static let cerebrasFastLowProfileID = "cerebras-fast-low"
+    /// Express (Hyper+E) on cerebras-fast-low's model and reasoning, with an
+    /// output budget that fits a 4,096-character input rewritten six ways.
+    /// Choosing a Cerebras Qwen model for all tools saves it as Express's route.
+    public static let cerebrasExpressProfileID = "cerebras-express"
     /// Concept Lens uses one nonstreaming, high-reasoning Cerebras call.
     public static let cerebrasConceptHighProfileID = "cerebras-concept-high"
     /// Regex needs a larger high-reasoning completion budget for its checked examples.
@@ -228,8 +232,23 @@ public enum ProviderRuntimeCatalog {
         switch profileID {
         case cerebrasDraftProfileID: return label + " drafting"
         case cerebrasStanceProfileID: return label + " stance"
+        case cerebrasExpressProfileID: return label + " express"
         default: return label
         }
+    }
+
+    /// The route saved for `command` when one model is chosen for all tools
+    /// (setup, or Settings' "Use … for AI tools"). Express keeps its own output
+    /// budget on the chosen Cerebras Qwen model; every other command saves the
+    /// chosen profile. A per-tool choice is saved as chosen and never mapped,
+    /// and so is a chosen profile with a custom model identifier, which the
+    /// Express profile would not carry.
+    public static func profileID(for command: String, choosingForAllTools id: String,
+                                 hasModelOverride: Bool = false) -> String {
+        let chosen = canonicalProfileID(id)
+        guard command == "express.alternatives", !hasModelOverride,
+              [cerebrasFastProfileID, cerebrasFastLowProfileID].contains(chosen) else { return id }
+        return cerebrasExpressProfileID
     }
 
     /// Command-set amendment 1.2.0 added `title.slug` (`/slug`) as a routine
@@ -334,6 +353,18 @@ public enum ProviderRuntimeCatalog {
             options: .init(reasoning: .low, maximumOutputTokens: 2_400, temperature: 0.25),
             capabilities: [.plainText, .structuredJSONObject, .reasoningLevel, .outputTokenLimit, .temperature],
             eligibleCommandIDs: ["translate", "express.alternatives"]
+        ),
+        .init(
+            id: cerebrasExpressProfileID,
+            connectionID: cerebrasConnectionID,
+            // cerebras-fast-low's model and reasoning. Express rewrites up to
+            // 4,096 characters as up to six paragraph-length options, which
+            // 2,400 tokens (reasoning included) cut off; 16,384 matches the
+            // standalone Express CLI.
+            modelSelector: "qwen-3.8-27b",
+            options: .init(reasoning: .low, maximumOutputTokens: 16_384, temperature: 0.25),
+            capabilities: [.plainText, .structuredJSONObject, .reasoningLevel, .outputTokenLimit, .temperature],
+            eligibleCommandIDs: ["express.alternatives"]
         ),
         .init(
             id: cerebrasStanceProfileID,

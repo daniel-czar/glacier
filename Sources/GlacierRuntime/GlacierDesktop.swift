@@ -336,12 +336,20 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
                             authorizeCommit: @Sendable () throws -> Void = {}) async throws {
         guard lifecycle.isActive, let composition, let routesURL, let profile = ProviderRuntimeCatalog.profiles.first(where: { $0.id == id }) else { return }
         let commands = command.map { [$0] } ?? ModelProviderPolicy.v6.commands.map(\.commandID)
-        let revision = await composition.connections.snapshot().revision
+        let document = await composition.connections.snapshot()
+        let revision = document.revision
+        let hasModelOverride = document.modelOverrides.contains { $0.profileID == id }
         guard lifecycle.isActive else { return }
         let api: ModelAPITransitionPermission? = [.openAIHTTP, .anthropicHTTP].contains(ProviderRuntimeCatalog.connection(profile.connectionID)?.driverID)
             ? .init(connectionID: profile.connectionID, scope: .saved(settingsRevision: revision)) : nil
         var next = modelRoutes.filter { !commands.contains($0.commandID) }
-        next += commands.map { .init(commandID: $0, savedProfileID: id, savedAPITransition: api) }
+        // One model for all tools still leaves Express its own output budget.
+        next += commands.map { commandID in
+            let saved = command == nil
+                ? ProviderRuntimeCatalog.profileID(for: commandID, choosingForAllTools: id, hasModelOverride: hasModelOverride)
+                : id
+            return .init(commandID: commandID, savedProfileID: saved, savedAPITransition: api)
+        }
         let settings = await composition.connections.runtimeSettings(commands: next)
         guard lifecycle.isActive else { return }
         try await composition.broker.validateSettings(settings)

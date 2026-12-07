@@ -972,6 +972,7 @@ private func awaitCalls(_ driver: ScriptedDriver, atLeast count: Int) async thro
         "cerebras-fast": "Cerebras Qwen 3.8 27B",
         "cerebras-careful": "Cerebras GPT-OSS 120B medium",
         "cerebras-regex-high": "Cerebras Qwen 3.8 27B high 16k output",
+        "cerebras-express": "Cerebras Qwen 3.8 27B low 16k output express",
         "openrouter-gemma": "OpenRouter Gemma 4 31B",
         "openrouter-gpt-oss": "OpenRouter GPT-OSS 120B low",
         "chatgpt-capable": "ChatGPT GPT-5.6 medium",
@@ -991,6 +992,38 @@ private func awaitCalls(_ driver: ScriptedDriver, atLeast count: Int) async thro
     ])
     #expect(throws: ModelProviderRegistryError.self) {
         try ModelProviderRegistry(drivers: []).validate(duplicate)
+    }
+}
+
+@Test func expressProfileKeepsFastLowModelWithAParagraphBudget() throws {
+    let express = try #require(ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasExpressProfileID))
+    let fastLow = try #require(ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasFastLowProfileID))
+    #expect(express.connectionID == fastLow.connectionID)
+    #expect(express.modelSelector == fastLow.modelSelector)
+    #expect(express.options.reasoning == fastLow.options.reasoning)
+    #expect(express.options.temperature == fastLow.options.temperature)
+    #expect(express.options.maximumOutputTokens == 16_384)
+    #expect(express.capabilities == fastLow.capabilities)
+    #expect(express.eligibleCommandIDs == ["express.alternatives"])
+    #expect(ModelProviderPolicy.v6.command(named: "express.alternatives")?.primaryProfileIDs == [express.id])
+}
+
+@Test func choosingACerebrasQwenModelForAllToolsSavesTheExpressProfileForExpressOnly() {
+    let express = ProviderRuntimeCatalog.cerebrasExpressProfileID
+    for chosen in [ProviderRuntimeCatalog.cerebrasFastProfileID, ProviderRuntimeCatalog.cerebrasFastLowProfileID] {
+        #expect(ProviderRuntimeCatalog.profileID(for: "express.alternatives", choosingForAllTools: chosen) == express)
+        for command in ModelProviderPolicy.v6.commands.map(\.commandID) where command != "express.alternatives" {
+            #expect(ProviderRuntimeCatalog.profileID(for: command, choosingForAllTools: chosen) == chosen)
+        }
+    }
+    // A custom model identifier on the chosen profile is kept for Express too.
+    #expect(ProviderRuntimeCatalog.profileID(for: "express.alternatives",
+        choosingForAllTools: ProviderRuntimeCatalog.cerebrasFastLowProfileID, hasModelOverride: true)
+        == ProviderRuntimeCatalog.cerebrasFastLowProfileID)
+    // Every other model, Cerebras or not, is saved for Express as chosen.
+    for chosen in ProviderRuntimeCatalog.profiles.map(\.id) + [ProviderRuntimeCatalog.localCapableProfileID]
+    where ![ProviderRuntimeCatalog.cerebrasFastProfileID, ProviderRuntimeCatalog.cerebrasFastLowProfileID].contains(chosen) {
+        #expect(ProviderRuntimeCatalog.profileID(for: "express.alternatives", choosingForAllTools: chosen) == chosen)
     }
 }
 

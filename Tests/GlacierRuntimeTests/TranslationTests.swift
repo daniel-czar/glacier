@@ -156,6 +156,16 @@ private func expressFailureMessage(_ error: any Error) -> String? {
     #expect(events.joined().count <= OmniExpressProjection.maximumEventCharacters)
 }
 
+@Test func expressDefaultsToItsOwnProfileAndKeepsAnExplicitChoice() throws {
+    let express = ProviderRuntimeCatalog.cerebrasExpressProfileID
+    #expect(OmniExpressModelProducer.request(text: "Hello").dispatch?.selection?.profileID == express)
+    // A route saved for Express (a per-tool choice included) is sent as saved.
+    let fastLow = ProviderRuntimeCatalog.cerebrasFastLowProfileID
+    #expect(OmniExpressModelProducer.request(text: "Hello", profileID: fastLow).dispatch?.selection?.profileID == fastLow)
+    let budget = try #require(ProviderRuntimeCatalog.profile(express)?.options.maximumOutputTokens)
+    #expect(budget == 16_384)
+}
+
 @Test func expressRequestDescriptorAndFailuresFollowTheLengthRule() throws {
     let request = OmniExpressModelProducer.request(text: "Hello")
     #expect(request.outputConstraint.maximumCharacters == OmniExpressModelProducer.maximumAnswerCharacters)
