@@ -21,7 +21,8 @@ private func mutatedLiveManifest(
     overlayID: String,
     mutate: (inout [String: Any]) -> Void
 ) throws -> Data {
-    var rows = try JSONSerialization.jsonObject(with: Data(contentsOf: liveManifestURL)) as! [[String: Any]]
+    let data = try HostManifestDocument.overlaysData(Data(contentsOf: liveManifestURL))
+    var rows = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
     guard let index = rows.firstIndex(where: { $0["id"] as? String == overlayID }) else {
         throw FixtureError.missingOverlay(overlayID)
     }
@@ -88,6 +89,25 @@ private func mutatedLiveManifest(
     #expect(throws: Error.self) { try HotKeyManifest.decode(invalidKeyCode) }
     #expect(throws: Error.self) { try HotKeyManifest.decode(emptyModifiers) }
     #expect(throws: Error.self) { try HotKeyManifest.decode(duplicateModifier) }
+}
+
+/// The owner's manifest moved from a bare array to `{"overlays": [...], "launch": [...]}`.
+/// Both forms must decode to the same bindings, on any machine.
+@Test func objectFormManifestDecodesLikeTheLegacyArray() throws {
+    let rows: [[String: Any]] = OverlayID.hotkeyIDs.sorted().enumerated().map { index, id in
+        ["id": id, "native_implemented": true,
+         "native_hotkey": ["key_code": index, "modifiers": ["command", "option", "control", "shift"], "enabled": true]]
+    }
+    let legacy = try HotKeyManifest.decode(JSONSerialization.data(withJSONObject: rows))
+    let object = try HotKeyManifest.decode(JSONSerialization.data(withJSONObject: [
+        "overlays": rows, "launch": [["bundleID": "com.apple.finder"]],
+    ]))
+
+    #expect(legacy.count == OverlayID.hotkeyIDs.count)
+    #expect(object == legacy)
+    #expect(throws: Error.self) {
+        try HotKeyManifest.decode(JSONSerialization.data(withJSONObject: ["launch": []]))
+    }
 }
 
 @Test func modifierOrderingProducesTheSameChord() {

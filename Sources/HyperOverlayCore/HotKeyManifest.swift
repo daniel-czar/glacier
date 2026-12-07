@@ -63,13 +63,29 @@ public struct OverlayHotKeyBinding: Equatable, Sendable {
     }
 }
 
+/// The manifest is either a legacy bare array of overlay rows or an object
+/// whose `overlays` array holds them; the object form also carries keys
+/// (such as Omni Intent's `launch` list) that hotkey decoding ignores.
+public enum HostManifestDocument {
+    public static func overlaysData(_ data: Data) throws -> Data {
+        let root = try JSONSerialization.jsonObject(with: data)
+        if let object = root as? [String: Any] {
+            guard let overlays = object["overlays"] as? [Any] else {
+                throw ConfigurationError.invalid("manifest.overlays must be an array")
+            }
+            return try JSONSerialization.data(withJSONObject: overlays)
+        }
+        return data
+    }
+}
+
 public enum HotKeyManifest {
     public static func load(from url: URL) throws -> [OverlayHotKeyBinding] {
         try decode(Data(contentsOf: url))
     }
 
     public static func decode(_ data: Data) throws -> [OverlayHotKeyBinding] {
-        let entries = try JSONDecoder().decode([ManifestEntry].self, from: data)
+        let entries = try JSONDecoder().decode([ManifestEntry].self, from: HostManifestDocument.overlaysData(data))
         var seenIDs: Set<String> = []
         var seenChords: Set<HotKeyChord> = []
 

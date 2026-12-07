@@ -73,7 +73,8 @@ private let liveCutoverManifestURL = ProcessInfo.processInfo.environment["HYPER_
 
 @Test(.enabled(if: FileManager.default.fileExists(atPath: liveCutoverManifestURL.path), "live Keyboard Maestro manifest is not installed on this machine"))
 func realCutoverManifestMatchesImplementedOverlays() throws {
-    let rows = try JSONDecoder().decode([OverlayManifestFixtureRow].self, from: Data(contentsOf: liveCutoverManifestURL))
+    let data = try HostManifestDocument.overlaysData(Data(contentsOf: liveCutoverManifestURL))
+    let rows = try JSONDecoder().decode([OverlayManifestFixtureRow].self, from: data)
     let nativeIDs = Set(rows.filter(\.nativeImplemented).map(\.id))
 
     #expect(nativeIDs == OverlayID.hotkeyIDs)
