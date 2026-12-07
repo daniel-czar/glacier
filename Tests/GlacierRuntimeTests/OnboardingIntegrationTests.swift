@@ -121,9 +121,19 @@ private actor OnboardingTestNetwork: ConnectionNetworkTransport {
         let f = try await OnboardingFixture.make()
         do {
             let initial = try await f.actions.snapshot()
-            let id = ProviderRuntimeCatalog.cerebrasFastLowProfileID
+            let id = ProviderRuntimeCatalog.cerebrasFastProfileID
             #expect(initial.modelChoices.contains { $0.id == id && $0.provider == .cerebras })
+            // Setup offers one model for all tools, never a single tool's tuning of it.
+            let tuned = Set(ProviderRuntimeCatalog.tunedProfileIDs.values)
+            #expect(!initial.modelChoices.contains { tuned.contains($0.id) })
+            #expect(initial.modelChoices.filter { $0.provider == .cerebras }.map(\.id)
+                == [id, ProviderRuntimeCatalog.cerebrasCarefulProfileID])
             let endpoint = try #require(initial.connectionEndpoints[.cerebras])
+            await #expect(throws: GlacierOnboardingModelError.chooseModel) {
+                try await f.actions.saveConnection(provider: .cerebras, modelProfileID: ProviderRuntimeCatalog.cerebrasFastLowProfileID,
+                                                   expectedEndpoint: endpoint, apiKey: "synthetic-onboarding-key")
+            }
+            #expect(f.secrets.insertions == 0)
             try await f.actions.saveConnection(provider: .cerebras, modelProfileID: id,
                                                expectedEndpoint: endpoint, apiKey: "synthetic-onboarding-key")
             let saved = try await f.actions.snapshot()
@@ -161,7 +171,7 @@ private actor OnboardingTestNetwork: ConnectionNetworkTransport {
             try await composition.connections.setEndpoint(URL(string: "https://changed.example/v1")!, for: ConnectionProvider.cerebras.connectionID)
             await #expect(throws: ConnectionError.originApprovalRequired) {
                 try await f.actions.saveConnection(provider: .cerebras,
-                    modelProfileID: ProviderRuntimeCatalog.cerebrasFastLowProfileID,
+                    modelProfileID: ProviderRuntimeCatalog.cerebrasFastProfileID,
                     expectedEndpoint: endpoint, apiKey: "synthetic-new-key")
             }
             #expect(f.secrets.insertions == 0)
@@ -179,7 +189,7 @@ private actor OnboardingTestNetwork: ConnectionNetworkTransport {
             f.host.beforeConnectionChange = { f.actions.endSession() }
             await #expect(throws: (any Error).self) {
                 try await f.actions.saveConnection(provider: .cerebras,
-                    modelProfileID: ProviderRuntimeCatalog.cerebrasFastLowProfileID,
+                    modelProfileID: ProviderRuntimeCatalog.cerebrasFastProfileID,
                     expectedEndpoint: endpoint, apiKey: "synthetic-cancelled-key")
             }
             #expect(f.secrets.insertions == 0)
@@ -274,7 +284,7 @@ private actor OnboardingTestNetwork: ConnectionNetworkTransport {
             var resume: CheckedContinuation<Void, Never>?
             f.host.beforeModelCommit = { await withCheckedContinuation { resume = $0 } }
             let pending = Task {
-                try await f.actions.saveConnection(provider: .cerebras, modelProfileID: ProviderRuntimeCatalog.cerebrasFastLowProfileID,
+                try await f.actions.saveConnection(provider: .cerebras, modelProfileID: ProviderRuntimeCatalog.cerebrasFastProfileID,
                     expectedEndpoint: endpoint, apiKey: "synthetic-saved-before-close")
             }
             let deadline = ContinuousClock.now.advanced(by: .seconds(3))

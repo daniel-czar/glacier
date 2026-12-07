@@ -338,6 +338,8 @@ public final class GlacierSettingsController: NSWindowController {
                     try await composition.connections.setModelSelector(profileID: model.id, modelSelector: value)
                     try await owner.refreshConnections()
                 } })
+                // A tuned profile keeps its identifier field but is never one model for all tools.
+                guard !ProviderRuntimeCatalog.isTuned(model) else { continue }
                 views.append(ActionButton("Use \(model.displayName) for AI tools") { [weak self] in self?.connectionTask(invalidateModels: true) { try await owner.selectModel(model.id) } })
             }
         }
@@ -348,10 +350,7 @@ public final class GlacierSettingsController: NSWindowController {
             let choices = NSPopUpButton()
             choices.addItem(withTitle: "Choose a model…")
             choices.addItems(withTitles: availableProfiles.map { profile in
-                let recommended = ["draft.email", "draft.message"].contains(command.commandID)
-                    && profile.id == ProviderRuntimeCatalog.cerebrasDraftProfileID
-                    || command.commandID == "decide.stance" && profile.id == ProviderRuntimeCatalog.cerebrasStanceProfileID
-                    || command.commandID == "express.alternatives" && profile.id == ProviderRuntimeCatalog.cerebrasExpressProfileID
+                let recommended = ProviderRuntimeCatalog.tunedProfileIDs[command.commandID] == profile.id
                 return profile.displayName + (recommended ? " (Recommended)" : "")
             })
             if let current = composition.snapshot.profile(command.commandID), let index = availableProfiles.firstIndex(where: { $0.id == current }) { choices.selectItem(at: index + 1) }

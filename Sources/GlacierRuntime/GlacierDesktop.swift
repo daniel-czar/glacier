@@ -343,7 +343,7 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
         let api: ModelAPITransitionPermission? = [.openAIHTTP, .anthropicHTTP].contains(ProviderRuntimeCatalog.connection(profile.connectionID)?.driverID)
             ? .init(connectionID: profile.connectionID, scope: .saved(settingsRevision: revision)) : nil
         var next = modelRoutes.filter { !commands.contains($0.commandID) }
-        // One model for all tools still leaves Express its own output budget.
+        // One model for all tools still leaves each tool its own tuning of it.
         next += commands.map { commandID in
             let saved = command == nil
                 ? ProviderRuntimeCatalog.profileID(for: commandID, choosingForAllTools: id, hasModelOverride: hasModelOverride)

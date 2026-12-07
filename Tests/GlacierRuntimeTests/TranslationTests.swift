@@ -40,6 +40,25 @@ import Testing
     #expect(request.dispatch?.selection?.profileID == "custom-translation")
 }
 
+@Test func ephemeralToolsMapARememberedAllToolsChoiceLikeASavedOne() throws {
+    let fast = ProviderRuntimeCatalog.cerebrasFastProfileID
+    func sent(_ kind: OmniEphemeralToolKind, saved: String?, remembered: String?) throws -> String? {
+        let override = OmniEphemeralTools.profileOverride(for: kind, saved: saved, remembered: remembered)
+        return try OmniEphemeralTools.request(for: kind, text: "Hallo", profileOverride: override).dispatch?.selection?.profileID
+    }
+    // No saved route: the remembered Qwen choice still leaves each tool its own tuning.
+    #expect(try sent(.translation, saved: nil, remembered: fast) == ProviderRuntimeCatalog.cerebrasFastLowProfileID)
+    #expect(try sent(.conceptLens, saved: nil, remembered: fast) == ProviderRuntimeCatalog.cerebrasConceptHighProfileID)
+    #expect(try sent(.quickQuestion, saved: nil, remembered: fast) == fast)
+    // Another model goes to every tool; a saved route is sent as saved.
+    let other = ProviderRuntimeCatalog.openRouterGPTOSSProfileID
+    #expect(try sent(.translation, saved: nil, remembered: other) == other)
+    #expect(try sent(.translation, saved: fast, remembered: fast) == fast)
+    // Nothing chosen keeps the tool's own profile.
+    #expect(try sent(.translation, saved: nil, remembered: nil) == ProviderRuntimeCatalog.cerebrasFastLowProfileID)
+    #expect(try sent(.conceptLens, saved: nil, remembered: nil) == ProviderRuntimeCatalog.cerebrasConceptHighProfileID)
+}
+
 @Test func expressValidatesMeaningAnchorAndBothGroups() throws {
     let good = """
     {"meaning":"I do not know","force":"statement of uncertainty","fixed":"","ambiguity":""}

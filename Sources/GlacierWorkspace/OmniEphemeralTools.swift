@@ -246,7 +246,8 @@ public enum OmniEphemeralTools {
                 throw EphemeralToolFailure(kind.missingConnectionMessage)
             }
             do {
-                let profile = environment.profileID(kind.commandID) ?? preferences?.current.ephemeralProfileID
+                let profile = profileOverride(for: kind, saved: environment.profileID(kind.commandID),
+                                              remembered: preferences?.current.ephemeralProfileID)
                 let request = try request(for: kind, text: text, profileOverride: profile,
                                           translationOptions: environment.translationOptions())
                 let result = try await runtime.executeEphemeral(request, onText: onDelta)
@@ -268,6 +269,13 @@ public enum OmniEphemeralTools {
                 throw EphemeralToolFailure(kind.unavailableMessage)
             }
         }
+    }
+
+    /// The tool's saved route, else the remembered all-tools choice mapped
+    /// like a saved one, so a route missing from an older routes file still
+    /// leaves the tool its own tuning. Nil keeps the tool's own profile.
+    static func profileOverride(for kind: OmniEphemeralToolKind, saved: String?, remembered: String?) -> String? {
+        saved ?? remembered.map { ProviderRuntimeCatalog.profileID(for: kind.commandID, choosingForAllTools: $0) }
     }
 
     static func request(for kind: OmniEphemeralToolKind, text: String, profileOverride: String? = nil,

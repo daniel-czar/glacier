@@ -103,7 +103,7 @@ private final class GlacierOnboardingSessionEpoch: @unchecked Sendable {
         let settings = composition.snapshot.read()
         let document = await composition.connections.snapshot()
         _ = try context(revision)
-        let choices = ProviderRuntimeCatalog.profiles.compactMap { profile -> GlacierOnboardingModelChoice? in
+        let choices = ProviderRuntimeCatalog.allToolsProfiles.compactMap { profile -> GlacierOnboardingModelChoice? in
             guard let provider = ConnectionProvider.allCases.first(where: { $0.connectionID == profile.connectionID }) else { return nil }
             let selector = document.modelOverrides.first(where: { $0.profileID == profile.id })?.modelSelector ?? profile.modelSelector
             let label = ProviderRuntimeCatalog.displayLabel(profileID: profile.id,
@@ -156,7 +156,7 @@ private final class GlacierOnboardingSessionEpoch: @unchecked Sendable {
         let revision = session.current
         let session = self.session
         let (host, composition) = try mutableContext()
-        guard let profile = ProviderRuntimeCatalog.profiles.first(where: { $0.id == modelProfileID }),
+        guard let profile = ProviderRuntimeCatalog.allToolsProfiles.first(where: { $0.id == modelProfileID }),
               profile.connectionID == provider.connectionID else { throw GlacierOnboardingModelError.chooseModel }
         await host.beginConnectionChange()
         do {

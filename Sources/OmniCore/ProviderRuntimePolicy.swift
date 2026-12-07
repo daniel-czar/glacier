@@ -164,7 +164,8 @@ public enum ProviderRuntimeCatalog {
     /// High-reasoning Qwen profile for deliberate email and message drafting.
     public static let cerebrasDraftProfileID = "cerebras-draft"
     /// Qwen 3.8 27B with low reasoning: the live translation tool (Hyper+L)
-    /// selects it explicitly; no automatic ladder contains it.
+    /// selects it explicitly, and choosing Qwen for all tools saves it as
+    /// Translate's route; no automatic ladder contains it.
     public static let cerebrasFastLowProfileID = "cerebras-fast-low"
     /// Express (Hyper+E) on cerebras-fast-low's model and reasoning, with an
     /// output budget that fits a 4,096-character input rewritten six ways.
@@ -237,18 +238,47 @@ public enum ProviderRuntimeCatalog {
         }
     }
 
+    /// Each tool's own tuning of the Cerebras Qwen model, by command: the
+    /// profile the tool was designed for when it differs from `cerebras-fast`.
+    /// Launcher `/translate` and `/meaning` share their command, and so their
+    /// route, with Translate (Hyper+L) and Concept Lens.
+    public static let tunedProfileIDs: [String: String] = [
+        "translate": cerebrasFastLowProfileID,
+        "think.meaning": cerebrasConceptHighProfileID,
+        "map.draw": cerebrasConceptHighProfileID,
+        "regex.write": cerebrasRegexHighProfileID,
+        "draft.email": cerebrasDraftProfileID,
+        "draft.message": cerebrasDraftProfileID,
+        "decide.stance": cerebrasStanceProfileID,
+        "express.alternatives": cerebrasExpressProfileID,
+    ]
+
+    /// A tuned profile serves only the tools it was tuned for, so it is never
+    /// eligible for Quick Question. One-model-for-all-tools choosers leave it out.
+    public static func isTuned(_ profile: ModelProfile) -> Bool {
+        !profile.eligibleCommandIDs.contains("answer.quick")
+    }
+
+    /// The profiles a one-model-for-all-tools chooser offers (setup, and
+    /// Settings' "Use … for AI tools"), in catalogue order.
+    public static var allToolsProfiles: [ModelProfile] { profiles.filter { !isTuned($0) } }
+
     /// The route saved for `command` when one model is chosen for all tools
-    /// (setup, or Settings' "Use … for AI tools"). Express keeps its own output
-    /// budget on the chosen Cerebras Qwen model; every other command saves the
-    /// chosen profile. A per-tool choice is saved as chosen and never mapped,
-    /// and so is a chosen profile with a custom model identifier, which the
-    /// Express profile would not carry.
+    /// (setup, or Settings' "Use … for AI tools"). The choice picks the model;
+    /// each tool keeps its own tuning of that model. A command with a tuned
+    /// profile on the chosen profile's connection and model saves that tuned
+    /// profile; every other command saves the chosen profile. So any model
+    /// without tuned profiles goes to every tool, and launcher proposals,
+    /// designed for another Cerebras model, follow the choice. A per-tool choice
+    /// is saved as chosen and never mapped, and so is a chosen profile with a
+    /// custom model identifier, which the tuned profiles would not carry.
     public static func profileID(for command: String, choosingForAllTools id: String,
                                  hasModelOverride: Bool = false) -> String {
-        let chosen = canonicalProfileID(id)
-        guard command == "express.alternatives", !hasModelOverride,
-              [cerebrasFastProfileID, cerebrasFastLowProfileID].contains(chosen) else { return id }
-        return cerebrasExpressProfileID
+        guard !hasModelOverride, let tunedID = tunedProfileIDs[command],
+              let tuned = profile(tunedID), let chosen = profile(id),
+              tuned.connectionID == chosen.connectionID,
+              tuned.modelSelector == chosen.modelSelector else { return id }
+        return tunedID
     }
 
     /// Command-set amendment 1.2.0 added `title.slug` (`/slug`) as a routine

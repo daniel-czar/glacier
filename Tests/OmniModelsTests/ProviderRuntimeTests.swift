@@ -1008,22 +1008,58 @@ private func awaitCalls(_ driver: ScriptedDriver, atLeast count: Int) async thro
     #expect(ModelProviderPolicy.v6.command(named: "express.alternatives")?.primaryProfileIDs == [express.id])
 }
 
-@Test func choosingACerebrasQwenModelForAllToolsSavesTheExpressProfileForExpressOnly() {
-    let express = ProviderRuntimeCatalog.cerebrasExpressProfileID
+@Test func choosingCerebrasQwenForAllToolsKeepsEachToolsTunedProfile() {
+    let commands = ModelProviderPolicy.v6.commands.map(\.commandID)
+    // cerebras-fast-low stays a trigger: a machine may still remember it as its choice.
     for chosen in [ProviderRuntimeCatalog.cerebrasFastProfileID, ProviderRuntimeCatalog.cerebrasFastLowProfileID] {
-        #expect(ProviderRuntimeCatalog.profileID(for: "express.alternatives", choosingForAllTools: chosen) == express)
-        for command in ModelProviderPolicy.v6.commands.map(\.commandID) where command != "express.alternatives" {
+        for command in commands {
+            #expect(ProviderRuntimeCatalog.profileID(for: command, choosingForAllTools: chosen)
+                == ProviderRuntimeCatalog.tunedProfileIDs[command] ?? chosen)
+        }
+        // Launcher /translate and /meaning share their routes with Translate and Concept Lens.
+        #expect(ProviderRuntimeCatalog.profileID(for: "translate", choosingForAllTools: chosen)
+            == ProviderRuntimeCatalog.cerebrasFastLowProfileID)
+        #expect(ProviderRuntimeCatalog.profileID(for: "think.meaning", choosingForAllTools: chosen)
+            == ProviderRuntimeCatalog.cerebrasConceptHighProfileID)
+        // Launcher proposals were designed for another model, so they follow the choice.
+        #expect(ProviderRuntimeCatalog.profileID(for: "tier2.proposal", choosingForAllTools: chosen) == chosen)
+        // A custom model identifier on the chosen profile goes to every tool as chosen.
+        for command in commands {
+            #expect(ProviderRuntimeCatalog.profileID(for: command, choosingForAllTools: chosen, hasModelOverride: true) == chosen)
+        }
+    }
+}
+
+@Test func choosingAModelWithoutTunedProfilesForAllToolsSavesItForEveryTool() {
+    let qwen = ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasFastProfileID)?.modelSelector
+    let others = ProviderRuntimeCatalog.allToolsProfiles.filter { $0.modelSelector != qwen }.map(\.id)
+        + [ProviderRuntimeCatalog.localCapableProfileID]
+    #expect(others.contains(ProviderRuntimeCatalog.cerebrasCarefulProfileID))
+    #expect(others.contains(ProviderRuntimeCatalog.openRouterGPTOSSProfileID))
+    for chosen in others {
+        for command in ModelProviderPolicy.v6.commands.map(\.commandID) {
             #expect(ProviderRuntimeCatalog.profileID(for: command, choosingForAllTools: chosen) == chosen)
         }
     }
-    // A custom model identifier on the chosen profile is kept for Express too.
-    #expect(ProviderRuntimeCatalog.profileID(for: "express.alternatives",
-        choosingForAllTools: ProviderRuntimeCatalog.cerebrasFastLowProfileID, hasModelOverride: true)
-        == ProviderRuntimeCatalog.cerebrasFastLowProfileID)
-    // Every other model, Cerebras or not, is saved for Express as chosen.
-    for chosen in ProviderRuntimeCatalog.profiles.map(\.id) + [ProviderRuntimeCatalog.localCapableProfileID]
-    where ![ProviderRuntimeCatalog.cerebrasFastProfileID, ProviderRuntimeCatalog.cerebrasFastLowProfileID].contains(chosen) {
-        #expect(ProviderRuntimeCatalog.profileID(for: "express.alternatives", choosingForAllTools: chosen) == chosen)
+}
+
+@Test func tunedProfilesAreQwenTuningsLeftOutOfAllToolsChoosers() throws {
+    let fast = try #require(ProviderRuntimeCatalog.profile(ProviderRuntimeCatalog.cerebrasFastProfileID))
+    let tuned = Set(ProviderRuntimeCatalog.profiles.filter(ProviderRuntimeCatalog.isTuned).map(\.id))
+    #expect(tuned == [ProviderRuntimeCatalog.cerebrasFastLowProfileID, ProviderRuntimeCatalog.cerebrasExpressProfileID,
+                      ProviderRuntimeCatalog.cerebrasDraftProfileID, ProviderRuntimeCatalog.cerebrasStanceProfileID,
+                      ProviderRuntimeCatalog.cerebrasConceptHighProfileID, ProviderRuntimeCatalog.cerebrasRegexHighProfileID])
+    // The table and the chooser filter name the same profiles.
+    #expect(Set(ProviderRuntimeCatalog.tunedProfileIDs.values) == tuned)
+    #expect(ProviderRuntimeCatalog.allToolsProfiles.allSatisfy { !tuned.contains($0.id) })
+    #expect(ProviderRuntimeCatalog.allToolsProfiles.count + tuned.count == ProviderRuntimeCatalog.profiles.count)
+    let policy = Set(ModelProviderPolicy.v6.commands.map(\.commandID))
+    for (command, id) in ProviderRuntimeCatalog.tunedProfileIDs {
+        let profile = try #require(ProviderRuntimeCatalog.profile(id))
+        #expect(policy.contains(command))
+        #expect(profile.eligibleCommandIDs.contains(command))
+        #expect(profile.connectionID == fast.connectionID)
+        #expect(profile.modelSelector == fast.modelSelector)
     }
 }
 
