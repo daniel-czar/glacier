@@ -90,7 +90,7 @@ private let lensJSON = #"{"name":"Antacids","field":"Pharmacology","definition":
         ("stash", controller.stashTool?.isVisible == true), ("ratio", controller.ratioTool?.isVisible == true),
         ("map", controller.mapTool?.isVisible == true), ("weather", controller.weatherTool?.isVisible == true),
         ("qr", controller.qrTool?.isVisible == true), ("regex", controller.regexTool?.isVisible == true),
-        ("tip", controller.tipTool?.isVisible == true),
+        ("paper", controller.paperTool?.isVisible == true), ("tip", controller.tipTool?.isVisible == true),
     ]
     return tools.filter(\.1).map(\.0)
 }
