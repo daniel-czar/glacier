@@ -255,7 +255,7 @@ extension OmniCommandPadViewController {
     /// the host for fresh rows and drops any manual selection or undo mark.
     func refreshLauncherMode(textChanged: Bool) {
         switch mode {
-        case .working, .result: return
+        case .working, .result, .linkedAlternativePreview: return
         case .composing, .suggesting: break
         }
         let text = editor.string

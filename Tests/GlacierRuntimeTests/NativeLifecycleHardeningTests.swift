@@ -108,6 +108,49 @@ private func weatherConsentSurvivesSystemPromptAndClosesForOtherApp(sequence: We
     _ = await composition.service.shutdown()
 }
 
+@MainActor @Test func confirmedSelectionEditSurvivesItsOwnFocusReturn() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("glacier-selection-return-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (composition, controller) = try await lifecycleFixture(root: root)
+    defer { controller.stop() }
+
+    controller.quickPadController.showLinkedAlternativePreview("Original replacement")
+    controller.dismissQuickPad(restoreFocus: false)
+    let confirmedRevision = controller.selectionEditRevision
+    controller.handleApplicationDeactivation()
+    #expect(controller.selectionEditRevision == confirmedRevision)
+
+    controller.invalidatePendingForegroundIntent()
+    #expect(controller.selectionEditRevision != confirmedRevision)
+    let replacementRevision = controller.selectionEditRevision
+    controller.canInvoke = { $0 != "command.keepfirst" }
+    #expect(controller.selectionEditRevision != replacementRevision)
+    _ = await composition.service.shutdown()
+}
+
+@MainActor @Test func keepFirstRecognizesTheVisibleImportedSelectionAfterAliasRewrite() async throws {
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("glacier-selection-alias-" + UUID().uuidString)
+    defer { try? FileManager.default.removeItem(at: root) }
+    let (composition, controller) = try await lifecycleFixture(root: root)
+    defer { controller.stop() }
+
+    let pad = controller.quickPadController
+    _ = pad.view
+    let raw = "/retrieve notes for [[one]] / [[two]]"
+    controller.importQuickSelection(.init(text: raw, appName: "Example", processID: 42_424))
+    let visible = "/find notes for [[one]] / [[two]]"
+    #expect(pad.editor.string == visible)
+    #expect(pad.keepFirstSource == visible)
+
+    var previews = 0
+    pad.onKeepFirstRequested = { previews += 1 }
+    pad.editor.string = visible + " /keepfirst"
+    pad.textDidChange(Notification(name: NSText.didChangeNotification))
+    pad.editor.onSubmit?(.enterShowHere)
+    #expect(previews == 1)
+    _ = await composition.service.shutdown()
+}
+
 @MainActor @Test func hiddenStatusItemKeepsSettingsShortcutInWorkspaceAndPad() async throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("glacier-settings-key-" + UUID().uuidString)
     defer { try? FileManager.default.removeItem(at: root) }

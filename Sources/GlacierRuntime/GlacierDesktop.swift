@@ -37,6 +37,7 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
     private var keyEffects: PortableKeyActionEffects?
     private var keyActions: KeyActionController?
     private var collect: CollectController?
+    private lazy var selectionEditBezel = HyperBezel()
     private var foregroundDispatcher: GlacierForegroundDispatcher?
     private var focusObserver: NSObjectProtocol?
     private let lifecycle = GlacierDesktopLifecycle()
@@ -115,7 +116,16 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
                 guard let native else { return }
                 await action.perform(on: native)
             })
-        native.canInvoke = { [weak self] action in self?.lifecycle.isActive == true && composition.snapshot.permits(action) }
+        native.canInvoke = { [weak self] action in
+            guard let self, self.lifecycle.isActive else { return false }
+            if self.preview, action == "native.plain-text" || action == "command.keepfirst" { return false }
+            return composition.snapshot.permits(action)
+        }
+        native.onSelectionEditNotice = { [weak self] message in self?.selectionEditBezel.show(message) }
+        native.selectionClipboardIsAvailable = { [weak self] in
+            guard let self else { return false }
+            return self.collect?.busy != true && self.keyActions?.busy != true && self.clipboard?.isRecallInProgress != true
+        }
         native.canUseIndexedPath = { composition.search.permits($0) }
         native.contributedQuickLaunchTools = composition.tools.quickLaunchDescriptors
         native.contributedSlashRoutes = composition.tools.modules.flatMap { module in module.descriptor.slashTokens.map { OmniContributedSlashRoute(token: $0, toolID: module.presentation.id, title: module.presentation.title, detail: module.presentation.subtitle) } }
@@ -438,7 +448,8 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
         return true
     }
     private func showClipboard(query: String = "", originPID: pid_t? = nil, authoritativeOrigin: Bool = false) {
-        guard lifecycle.isActive, let clipboard, let native, let foregroundDispatcher else { return }
+        guard lifecycle.isActive, !SelectionEdit.replacementInProgress,
+              let clipboard, let native, let foregroundDispatcher else { return }
         launchPalette?.dismiss()
         help?.dismiss()
         keyActions?.invalidate()
@@ -477,9 +488,18 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
         }
         let front = NSWorkspace.shared.frontmostApplication
         let target = PasteTarget(front?.processIdentifier)
+        if id == "native.plain-text" {
+            guard !preview, let target else { return }
+            clipboard?.capturePendingBeforeForeground()
+            foregroundDispatcher?.dispatchEffect { [weak native] in
+                await native?.makeSelectionPlainText(target: target)
+            }
+            return
+        }
         let nativeActions: [String: HyperKeyAction] = ["native.reveal": .reveal, "native.open": .openNaturally, "native.jump-to-root": .jumpToRoot,
             "native.editor": .editInSublime, "native.terminal": .terminalHere, "native.copy-path": .copyPath, "native.fence": .fence, "native.gather-files": .gatherFiles]
         if let action = nativeActions[id] {
+            guard !SelectionEdit.replacementInProgress else { return }
             foregroundDispatcher?.supersedeNative()
             _ = keyActions?.start(action, target: target, frontIsFinder: front?.bundleIdentifier == "com.apple.finder")
             return
@@ -487,7 +507,8 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
         let collection: [String: CollectAction] = ["clipboard.collect": .collect, "clipboard.paste-next": .pasteNext, "clipboard.paste-all": .pasteAll, "clipboard.clear-collection": .clear, "clipboard.equalize": .equalize]
         if let action = collection[id] {
             foregroundDispatcher?.dispatchEffect { [weak self] in
-                guard let self, self.lifecycle.isActive, composition.snapshot.permits(id) else { return }
+                guard let self, self.lifecycle.isActive, composition.snapshot.permits(id),
+                      action == .clear || !SelectionEdit.replacementInProgress else { return }
                 await self.collect?.perform(action, target: target)
             }
             return
@@ -508,7 +529,10 @@ public final class GlacierDesktop: NSObject, NSApplicationDelegate {
         launchPalette?.dismiss()
         if let focusObserver { NSWorkspace.shared.notificationCenter.removeObserver(focusObserver) }
         guard let composition else { return .terminateNow }
-        Task { _ = await composition.service.shutdown(); NSApplication.shared.reply(toApplicationShouldTerminate: true) }
+        Task {
+            _ = await composition.service.shutdown()
+            AppKitTermination.replyAfterCleanup()
+        }
         return .terminateLater
     }
 }

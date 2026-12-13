@@ -100,6 +100,7 @@ public final class ClipboardHistoryController: NSObject, NSTableViewDataSource, 
     public var capturedExternalOriginPID: pid_t? { target?.pid }
     public var isVisible: Bool { panel.isVisible }
     public var isKeyWindow: Bool { panel.isKeyWindow }
+    public var isRecallInProgress: Bool { busy }
     public var statusFacts: [String: String] {
         var facts = ["ready": String(ready), "paused": String(settings.paused),
          "retentionHours": String(settings.retentionHours), "visible": String(isVisible),
@@ -419,7 +420,7 @@ public final class ClipboardHistoryController: NSObject, NSTableViewDataSource, 
     @objc private func copyOnly() { recall(copyOnly: true, formatted: false) }
 
     private func recall(copyOnly: Bool, formatted: Bool) {
-        guard !busy, !clearInProgress, let selected else { return }
+        guard !SelectionEdit.replacementInProgress, !busy, !clearInProgress, let selected else { return }
         let token = revision
         let generation = foreground.generation
         let origin = target
@@ -441,7 +442,7 @@ public final class ClipboardHistoryController: NSObject, NSTableViewDataSource, 
                     loaded = try await self.store.payload(id: selected.id)
                 }
                 guard let payload = loaded,
-                      self.validInvocation(token, generation) else { return }
+                      self.validInvocation(token, generation), !SelectionEdit.replacementInProgress else { return }
                 if copyOnly {
                     guard self.capture.write(payload, formatted: false) else { self.fail("Copy failed."); return }
                     self.dismiss(restoreFocus: true)
@@ -451,7 +452,7 @@ public final class ClipboardHistoryController: NSObject, NSTableViewDataSource, 
                     into: origin,
                     hide: { self.panel.orderOut(nil) },
                     write: { self.capture.write(payload, formatted: formatted) },
-                    isCurrent: { self.validInvocation(token, generation) }
+                    isCurrent: { self.validInvocation(token, generation) && !SelectionEdit.replacementInProgress }
                 )
                 guard self.validInvocation(token, generation) else { return }
                 switch failure {

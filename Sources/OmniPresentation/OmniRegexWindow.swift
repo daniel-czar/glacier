@@ -431,6 +431,7 @@ public final class OmniRegexWindowController {
     }
     public func dismiss() { session.close(); viewController.clearUndoHistory(); panel?.orderOut(nil) }
     public func copyCurrentSelection() {
+        guard OmniPlainPasteboard.canCopyResult else { return }
         guard !viewController.editor.hasMarkedText(), let pattern = session.selectedPattern else { return }
         onCopy?(pattern)
         requestClose()

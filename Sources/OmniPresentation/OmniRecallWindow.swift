@@ -461,6 +461,7 @@ public final class OmniRecallWindowController {
     }
 
     public func copyCurrentSelection() {
+        guard OmniPlainPasteboard.canCopyResult else { return }
         guard let command = session.selectedCommand else { return }
         onCopy?(command)
         requestClose()

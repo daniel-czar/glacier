@@ -1,4 +1,5 @@
 import AppKit
+import HyperOverlayRuntime
 import QuickLookUI
 
 @MainActor
@@ -620,8 +621,7 @@ public final class OmniEphemeralWindowController {
     public var onCopy: ((String) -> Void)?
     /// Drawn tools write exactly one item, retaining both representations.
     public var writePasteboardItem: (NSPasteboardItem) -> Bool = { item in
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.writeObjects([item])
+        HostPasteboardWriter.writeItem(item)
     }
     private let presentsInterface: Bool
     private var anchorFrame: NSRect?
@@ -720,6 +720,7 @@ public final class OmniEphemeralWindowController {
     }
 
     public func copyCurrentOutput() {
+        guard OmniPlainPasteboard.canCopyResult else { return }
         guard let output = session.copyableOutput else { return }
         if session.descriptor.resultStyle == .drawnConcept, let map = session.conceptLens?.map {
             guard let item = OmniConceptLensCopyComposer.item(map: map, text: output), writePasteboardItem(item) else { return }
@@ -752,6 +753,7 @@ public final class OmniEphemeralWindowController {
     }
 
     public func copyAllExpressOptions() {
+        guard OmniPlainPasteboard.canCopyResult else { return }
         guard let result = session.copyableExpressResult else { return }
         onCopy?(OmniExpressProjection.formatAll(result))
         requestClose()

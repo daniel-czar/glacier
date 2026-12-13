@@ -69,6 +69,9 @@ extension ModuleRegistry {
             action("native.copy-path", "native-utilities", "Copy Path", .nativeUtility, key: true),
             action("native.fence", "native-utilities", "Markdown Fence", .nativeUtility, key: true),
             action("native.gather-files", "native-utilities", "Gather Files", .nativeUtility, key: true),
+            action("native.plain-text", "text-cleanup", "Plain text", .nativeUtility, key: true),
+            action("command.keepfirst", "text-cleanup", "Keep first linked alternative", .nativeUtility,
+                   slash: ["/keepfirst"]),
 
             action("command.email", "writing", "Email Draft", .durableCommand,
                    slash: ["/email"], network: .remoteAI),

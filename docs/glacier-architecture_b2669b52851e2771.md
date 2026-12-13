@@ -4,7 +4,7 @@ alias: raven crumble start any tiny review
 kind: architecture
 title: Glacier architecture
 created: '2026-11-02'
-updated: '2026-12-07'
+updated: '2026-12-13'
 tags:
 - glacier
 - macos
@@ -44,6 +44,23 @@ Mail's selection path uses bounded WebKit text markers on the focused web
 area when the normal selection attributes cannot supply text. Weather keeps
 its panel open through Core Location consent and reconciles focus return with
 the authorization callback. Switching to an unrelated app still dismisses it.
+
+### Selection cleanup
+
+The Text cleanup module exposes the opt-in Plain text shortcut and the
+pad-local `/keepfirst` command. Both run locally and require an editable
+selection exposed through Accessibility. The direct action preserves each
+label. The command can remove words, so it displays the proposed replacement
+before applying it. Disabling the module invalidates pending edits.
+
+`SelectionEdit` pins the application, window, control, range and text
+before the pad takes focus. It checks them again before one native paste.
+Using clipboard text as a fallback would risk replacing an unrelated
+selection. A string-only paste can inherit the original formatting, so the
+temporary item also offers unstyled rich representations. The editor owns Undo.
+Glacier restores the previous clipboard after observing the caret move or
+reaching a bounded timeout. A newer copy takes precedence. Clipboard history
+skips the temporary item and the exact restored revision.
 
 ## Deliberate boundaries
 

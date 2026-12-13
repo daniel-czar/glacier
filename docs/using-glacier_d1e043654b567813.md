@@ -4,7 +4,7 @@ alias: spin acoustic sun note guide another
 kind: reference
 title: Using Glacier
 created: '2026-11-04'
-updated: '2026-11-28'
+updated: '2026-12-13'
 summary: Practical setup, provider configuration and everyday tool behavior.
 tags: [glacier, macos, user-guide]
 ---
@@ -62,6 +62,23 @@ considerations quote the source and tell the draft what to do. Select the ones
 you want to carry into the reply, then choose a stance. The linked draft still
 uses your configured model and goes through the same fidelity review. Existing
 saved stance results remain readable.
+
+## Clean up selected text
+
+Enable **Plain text** in **Settings → Shortcuts**. The suggested Hyper layout
+assigns **Hyper+0**. Select text in an editor and press the shortcut to remove
+rich formatting, bold and italic Markdown, and link markup. For example,
+`**[North](url)** / [[South|Southbound]]` becomes `North / Southbound`.
+
+To keep only the first linked alternative, open the command pad over the
+selection and add a space and `/keepfirst` after the imported text. You can
+also replace the pad input with just `/keepfirst`. Return previews the full
+replacement, which would be `North` in this example. Press Return again to
+apply it or Escape to cancel. Ordinary slashes such as `km/h` stay intact.
+
+Both actions run locally. They need macOS Accessibility access and a single
+editable selection. Glacier checks that the original selection is still there
+before pasting. Use the editor's Undo command to reverse the edit.
 
 ## Paper
 

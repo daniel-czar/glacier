@@ -381,13 +381,13 @@ public struct OmniPadAlternative: Equatable, Sendable {
     }
 }
 
-/// The pad's four states (H11). A proposal is one result kind, not a parallel
-/// state machine. The run ID binds keyboard actions to the visible run.
+/// The run ID binds durable keyboard actions to the visible run.
 public enum OmniPadMode: Equatable, Sendable {
     case composing
     case suggesting
     case working(runID: String)
     case result(runID: String)
+    case linkedAlternativePreview
 }
 
 public enum OmniPadResultKind: Equatable, Sendable {
@@ -484,6 +484,17 @@ public struct OmniPadFooterState: Equatable, Sendable {
     /// Local routes are consumed by the host; neither submits an Omni run.
     public var onClipboardRequested: ((String) -> Void)?
     public var onCalculatorCopy: ((String) -> Void)?
+    public var onKeepFirstRequested: (() -> Void)?
+    public var onApplyLinkedAlternative: (() -> Void)?
+    public var keepFirstSource: String? {
+        didSet { if isViewLoaded { renderFooter() } }
+    }
+    private var isKeepFirstCommand: Bool {
+        LinkedAlternativePreview.matches(editor.string, selection: keepFirstSource)
+    }
+    var isKeepFirstInput: Bool {
+        LinkedAlternativePreview.isCommandInput(editor.string, selection: keepFirstSource)
+    }
     public var onAnnotationsChanged: (([OmniTextAnnotation]) -> Void)?
     public var onTextChanged: ((String) -> Void)?
     public var annotations: [OmniTextAnnotation] { editor.annotations }
@@ -804,7 +815,12 @@ public struct OmniPadFooterState: Equatable, Sendable {
         keyHintsView.hints = OmniPadKeyHint.run
         runButton.setAccessibilityIdentifier("omni.pad.run")
         runButton.setAccessibilityLabel("Run")
-        runButton.onPress = { [weak self] in self?.submit(.enterShowHere) }
+        runButton.onPress = { [weak self] in
+            guard let self else { return }
+            if self.mode == .linkedAlternativePreview, let event = NSApp.currentEvent,
+               event.type == .leftMouseUp, event.clickCount > 1 { return }
+            self.submit(.enterShowHere)
+        }
         runButton.isEnabled = false
 
         retryButton.setAccessibilityIdentifier("omni.pad.retry")
@@ -1150,7 +1166,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
     /// still under the caret is left alone wherever it sits; submit applies
     /// every rewrite.
     private func applyCompletedRewrites() {
-        guard OmniPronunciationRoute.term(in: editor.string) == nil,
+        guard !isKeepFirstInput, OmniPronunciationRoute.term(in: editor.string) == nil,
               OmniClipboardRoute.query(in: editor.string) == nil,
               OmniExpressRoute.text(in: editor.string) == nil,
               OmniRecallRoute.intent(in: editor.string) == nil,
@@ -1191,6 +1207,9 @@ public struct OmniPadFooterState: Equatable, Sendable {
 
     func submit(_ gesture: OmniSubmitGesture) {
         switch mode {
+        case .linkedAlternativePreview:
+            if gesture == .enterShowHere { onApplyLinkedAlternative?() }
+            return
         case .working(let runID):
             if gesture == .commandEnterAttach { onOpenResult?(runID) }
             return
@@ -1320,6 +1339,20 @@ public struct OmniPadFooterState: Equatable, Sendable {
     /// Local actions take the same current text that the footer previews.
     /// Incomplete or invalid arithmetic is consumed here, never proposed.
     func submitLocalInput() -> Bool {
+        if isKeepFirstInput {
+            dismissCompletion()
+            guard isActionAvailable("command.keepfirst") else {
+                showTransientNotice("Text cleanup is unavailable.")
+                return true
+            }
+            guard isKeepFirstCommand else {
+                showTransientNotice("Use /keepfirst by itself or next to the original selection.")
+                return true
+            }
+            annotationUI.closeAll()
+            onKeepFirstRequested?()
+            return true
+        }
         if let payload = OmniQRRoute.payload(in: editor.string) {
             guard isActionAvailable("tool.qr") else { showTransientNotice("QR is disabled in Settings."); return true }
             guard !localToolRequestSubmitted else { return true }
@@ -1384,7 +1417,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
             renderFooter()
             return true
         case .result(let answer):
-            guard !localToolRequestSubmitted else { return true }
+            guard OmniPlainPasteboard.canCopyResult, !localToolRequestSubmitted else { return true }
             localToolRequestSubmitted = true
             annotationUI.closeAll()
             onCalculatorCopy?(answer)
@@ -1553,6 +1586,17 @@ public struct OmniPadFooterState: Equatable, Sendable {
                     )
                 )
             }
+        let keepFirst = LinkedAlternativePreview.token
+        if keepFirst.hasPrefix(prefix), keepFirst != prefix, isActionAvailable("command.keepfirst") {
+            items.append(OmniCompletionItem(
+                choice: OmniReferenceChoice(id: keepFirst, canonicalText: keepFirst, label: LinkedAlternativePreview.title),
+                role: .primary,
+                help: OmniCommandHelp(token: keepFirst, kind: "Local · previews a selection edit",
+                    body: "Previews the full replacement for the original selection. Return applies the preview and Escape cancels.",
+                    usage: [keepFirst])
+            ))
+            items.sort { $0.choice.canonicalText < $1.choice.canonicalText }
+        }
         if OmniRecallRoute.token.hasPrefix(prefix), OmniRecallRoute.token != prefix,
            isActionAvailable("tool.recall") {
             items.append(OmniCompletionItem(
@@ -1801,6 +1845,29 @@ public struct OmniPadFooterState: Equatable, Sendable {
 
     // MARK: Working and results (H11, C53–C58)
 
+    public func showLinkedAlternativePreview(_ text: String) {
+        guard mode == .composing || mode == .suggesting else { return }
+        _ = view
+        dismissCompletion()
+        clearLauncher()
+        transientMessage = nil
+        mode = .linkedAlternativePreview
+        let value = OmniPadResult(kind: .text, body: text, summary: "Preview")
+        result = value
+        submittedProvenance = provenance
+        provenanceChip.isEnabled = false
+        editor.isEditable = false
+        editorScrollView?.isHidden = true
+        submittedRequestScrollView?.isHidden = false
+        configureSubmittedRequest(text: LinkedAlternativePreview.title, annotations: [])
+        clearResultBody()
+        resultTextView.requiresPlainReturn = true
+        submittedRequestView.requiresPlainReturn = true
+        configureResultBody(value)
+        renderFooter()
+        view.window?.makeFirstResponder(resultTextView)
+    }
+
     /// The request is captured before the host clears its next-draft editor.
     /// Its visible, read-only copy retains token and annotation tints.
     public func beginWorking(
@@ -1848,7 +1915,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
         switch mode {
         case .working(let boundID), .result(let boundID):
             guard boundID == runID else { return }
-        case .composing, .suggesting:
+        case .composing, .suggesting, .linkedAlternativePreview:
             return
         }
         if mode == .result(runID: runID), self.result == result { return }
@@ -1877,6 +1944,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
             guard boundID == runID else { return }
         case .composing, .suggesting:
             beginWorking(runID: runID, requestText: editor.string, annotations: annotations, summary: Self.waitingLine)
+        case .linkedAlternativePreview:
+            return
         }
         mode = .result(runID: runID)
         result = OmniPadResult(kind: .proposal, body: "", summary: Self.choosingLine)
@@ -2047,6 +2116,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
         resultFade = nil
         resultScrollView?.isHidden = true
         resultTextView.string = ""
+        resultTextView.requiresPlainReturn = false
+        submittedRequestView.requiresPlainReturn = false
         resultContentHeight = 0
         retryButton.isHidden = true
         bodyHeight = 0
@@ -2091,7 +2162,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
 
     func resolvedRoute(_ intent: ParsedIntent) -> OmniPadRoute? {
         let typed = editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
-        if OmniRecallRoute.intent(in: typed) != nil
+        if isKeepFirstInput || (typed.hasPrefix("/k") && LinkedAlternativePreview.token.hasPrefix(typed))
+            || OmniRecallRoute.intent(in: typed) != nil
             || (typed.hasPrefix("/rec") && OmniRecallRoute.token.hasPrefix(typed))
             || OmniRatioRoute.query(in: typed) != nil
             || (typed.hasPrefix("/ra") && OmniRatioRoute.token.hasPrefix(typed))
@@ -2128,7 +2200,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
             ? OmniFrostedStyle.sourceTextFontSize
             : OmniFrostedStyle.commandFont.pointSize
         applyingRewrite = true
-        if OmniPronunciationRoute.term(in: editor.string) != nil
+        if isKeepFirstCommand || OmniPronunciationRoute.term(in: editor.string) != nil
             || OmniExpressRoute.text(in: editor.string) != nil
             || OmniRecallRoute.intent(in: editor.string) != nil
             || OmniRatioRoute.query(in: editor.string) != nil
@@ -2143,7 +2215,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 .font: NSFont.systemFont(ofSize: fontSize),
                 .foregroundColor: OmniFrostedStyle.ink,
             ])
-            let token = OmniRecallRoute.intent(in: text) != nil ? OmniRecallRoute.token
+            let token = isKeepFirstCommand ? LinkedAlternativePreview.token
+                : OmniRecallRoute.intent(in: text) != nil ? OmniRecallRoute.token
                 : OmniRatioRoute.query(in: text) != nil ? OmniRatioRoute.token
                 : OmniMapRoute.query(in: text) != nil ? OmniMapRoute.token
                 : OmniWeatherRoute.query(in: text) != nil ? OmniWeatherRoute.token
@@ -2151,7 +2224,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 : OmniRegexRoute.input(in: text) != nil ? OmniRegexRoute.token
                 : OmniPaperRoute.query(in: text) != nil ? OmniPaperRoute.token
                 : OmniExpressRoute.text(in: text) != nil ? OmniExpressRoute.token : OmniPronunciationRoute.token
-            let tokenRange = (text as NSString).range(of: token)
+            let options: NSString.CompareOptions = isKeepFirstCommand && text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix(token) ? .backwards : []
+            let tokenRange = (text as NSString).range(of: token, options: options)
             styled.addAttributes([
                 .foregroundColor: OmniFrostedStyle.command,
                 .backgroundColor: OmniFrostedStyle.commandTokenFill,
@@ -2183,6 +2257,19 @@ public struct OmniPadFooterState: Equatable, Sendable {
         refreshOfferRow(parsed)
         let localFooter: OmniPadFooterState? = {
             guard mode == .composing || mode == .suggesting else { return nil }
+            if isKeepFirstInput {
+                guard isActionAvailable("command.keepfirst") else {
+                    return OmniPadFooterState(routeLine: .attention("Text cleanup is unavailable."),
+                        keyHints: OmniPadKeyHint.dismissOnly, runEnabled: false, submits: false)
+                }
+                guard isKeepFirstCommand else {
+                    return OmniPadFooterState(routeLine: .attention("Use /keepfirst by itself or next to the original selection."),
+                        keyHints: OmniPadKeyHint.dismissOnly, runEnabled: false, submits: false)
+                }
+                return OmniPadFooterState(
+                    routeLine: transientMessage.map { .notice($0) } ?? .outcome(LinkedAlternativePreview.title),
+                    keyHints: [.init("↩", "Preview"), .init("esc", "Close")], runEnabled: true, submits: true)
+            }
             if let token = editor.string.trimmingCharacters(in: .whitespacesAndNewlines)
                 .split(whereSeparator: \.isWhitespace).first.map(String.init),
                let route = contributedSlashRoutes.first(where: { $0.token == token }) {
@@ -2296,6 +2383,9 @@ public struct OmniPadFooterState: Equatable, Sendable {
             }
         case .working:
             footerState = OmniPadFooterState(routeLine: .waiting(workingSummary), keyHints: OmniPadKeyHint.working, runEnabled: false, submits: false)
+        case .linkedAlternativePreview:
+            footerState = OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("Preview"),
+                keyHints: [.init("↩", "Apply"), .init("esc", "Cancel")], runEnabled: true, submits: true)
         case .result:
             let value = result ?? OmniPadResult(kind: .failure(retryAllowed: false), body: "", summary: "Result")
             switch value.kind {
@@ -2328,9 +2418,11 @@ public struct OmniPadFooterState: Equatable, Sendable {
             if case .result = mode { return result?.kind != .text && result?.kind != .proposal && result?.kind != .options && !(result?.kind == .picker && !pickerRows.isEmpty) }
             return false
         }()
-        runButton.symbolName = result?.kind == .text ? "doc.on.doc" : "arrow.up"
+        runButton.symbolName = mode == .linkedAlternativePreview ? "checkmark" : (result?.kind == .text ? "doc.on.doc" : "arrow.up")
         runButton.setAccessibilityLabel(
-            OmniClipboardRoute.query(in: editor.string) != nil ? "Open clipboard history"
+            mode == .linkedAlternativePreview ? "Apply preview"
+                : isKeepFirstInput ? "Preview selection edit"
+                : OmniClipboardRoute.query(in: editor.string) != nil ? "Open clipboard history"
                 : OmniCharactersRoute.query(in: editor.string) != nil ? "Open Characters"
                 : OmniMapRoute.query(in: editor.string) != nil ? "Open Map"
                 : OmniWeatherRoute.query(in: editor.string) != nil ? "Open Weather"
@@ -3108,6 +3200,7 @@ private struct OmniPlaybackSymbol: View {
         super.writablePasteboardTypes.filter(OmniPlainPasteboard.isPlainText)
     }
     public var onSubmit: ((OmniSubmitGesture) -> Void)?
+    var requiresPlainReturn = false
     public var onEscape: (() -> Void)?
     public var onArrow: ((Int) -> Bool)?
     public var onDigit: ((Int) -> Bool)?
@@ -3133,6 +3226,7 @@ private struct OmniPlaybackSymbol: View {
         case 53:
             onEscape?()
         case 36, 76:
+            guard !requiresPlainReturn || (modifiers.isEmpty && !event.isARepeat) else { return }
             if modifiers == [.option], onAlternateSubmit?() == true { return }
             onSubmit?(modifiers.contains(.command) ? .commandEnterAttach : .enterShowHere)
         case 126:
