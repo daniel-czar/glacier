@@ -131,6 +131,45 @@ import Testing
     #expect(ModuleRegistry.builtIn.shortcutState(for: "launcher.open", settings: proposed).status == .unregisteredShortcut)
 }
 
+@Test func suggestedHyperLayoutAssignsTToTipAndRetiresTheOldTerminalBinding() throws {
+    let registry = ModuleRegistry.builtIn
+    let hyperT = try GlacierShortcutChord(keyCode: 17, modifiers: [.command, .option, .control, .shift])
+    let fresh = try SuggestedHyperPreset.applying(to: GlacierSettings())
+    #expect(fresh.shortcuts["native.terminal"] == nil)
+    #expect(registry.resolveShortcut(hyperT, settings: fresh, registered: []).status == .unregisteredShortcut)
+
+    var previous = GlacierSettings()
+    previous.shortcuts["native.terminal"] = .init(enabled: true, chord: hyperT)
+    let reloaded = try SuggestedHyperPreset.applying(to: previous)
+    #expect(reloaded.shortcuts == fresh.shortcuts)
+    #expect(registry.resolveShortcut(hyperT, settings: reloaded, registered: ["tool.tip"]) ==
+        .init(actionID: "tool.tip", status: .available))
+}
+
+@Test func suggestedHyperLayoutClearsDisabledTerminalTAndOtherPresetCollisions() throws {
+    let modifiers: [GlacierShortcutModifier] = [.command, .option, .control, .shift]
+    var settings = GlacierSettings()
+    settings.shortcuts["native.terminal"] = .init(enabled: false, chord: try .init(keyCode: 17, modifiers: modifiers))
+    let disabled = try SuggestedHyperPreset.applying(to: settings)
+    #expect(disabled.shortcuts["native.terminal"] == nil)
+
+    let hyperR = try GlacierShortcutChord(keyCode: 15, modifiers: modifiers)
+    settings.shortcuts["native.terminal"] = .init(enabled: true, chord: hyperR)
+    let proposed = try SuggestedHyperPreset.applying(to: settings)
+    #expect(proposed.shortcuts["native.terminal"] == nil)
+    #expect(proposed.shortcuts["native.reveal"]?.chord == hyperR)
+    #expect(ModuleRegistry.builtIn.shortcutConflicts(settings: proposed).isEmpty)
+}
+
+@Test func suggestedHyperLayoutPreservesANonconflictingTerminalShortcut() throws {
+    let custom = try GlacierShortcutChord(keyCode: 17, modifiers: [.control, .option])
+    var settings = GlacierSettings()
+    settings.shortcuts["native.terminal"] = .init(enabled: true, chord: custom)
+    let proposed = try SuggestedHyperPreset.applying(to: settings)
+    #expect(proposed.shortcuts["native.terminal"] == settings.shortcuts["native.terminal"])
+    #expect(ModuleRegistry.builtIn.shortcutConflicts(settings: proposed).isEmpty)
+}
+
 @Test func textCleanupActionsAreLocalAndOnlyTheShortcutRequiresOptIn() throws {
     let registry = ModuleRegistry.builtIn
     var settings = GlacierSettings()

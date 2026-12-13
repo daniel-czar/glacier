@@ -70,7 +70,13 @@ into words. Type `tt` in the command pad and press Tab, or type `/tip` followed
 by a few loose words, such as `/tip book summary thing back` or
 `/tip medicine de name magen`. Words in any language work, without grammar; a
 language or region word says which language you want. Tip opens empty from
-`tt`; it does not take the pad's text or selection.
+`tt`, leaving the pad's text and selection behind.
+
+The suggested Hyper layout assigns **Hyper+T** to Tip. In
+**Settings → Shortcuts**, choose **Load suggested Hyper layout**, then
+**Activate saved shortcuts**. Loading the layout clears Terminal Here's
+shortcut if the layout uses it for Tip or another action. To keep the rest
+of your layout, clear Hyper+T from Terminal Here and record it for Tip instead.
 
 Tip answers with a volley of about 18 guesses on four sides: **Names** (the
 specific thing), **Words** (the everyday term), **Umbrellas** (what it falls
