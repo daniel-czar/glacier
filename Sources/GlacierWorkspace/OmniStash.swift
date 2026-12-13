@@ -18,7 +18,6 @@ public enum OmniStashPasteboard {
         for representation in flavours where representation.type != NSPasteboard.PasteboardType.string.rawValue {
             item.setData(representation.data, forType: NSPasteboard.PasteboardType(representation.type))
         }
-        pasteboard.clearContents()
-        return pasteboard.writeObjects([item])
+        return HostPasteboardWriter.writeItem(item, to: pasteboard)
     }
 }

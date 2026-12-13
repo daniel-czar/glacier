@@ -1,4 +1,5 @@
 import AppKit
+import HyperOverlayRuntime
 import UniformTypeIdentifiers
 
 /// The artifact owns its contrast. Only the ink dims when the input no longer fits.
@@ -227,8 +228,7 @@ public final class OmniQRWindowController: NSObject {
     public var onCloseRequested: (() -> Void)?
     public var onFocusLost: (() -> Void)?
     public var writePasteboardItem: (NSPasteboardItem) -> Bool = { item in
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.writeObjects([item])
+        HostPasteboardWriter.writeItem(item)
     }
     public var isVisible: Bool { presentsInterface ? panel?.isVisible == true : session.isOpen }
     public private(set) var isSaving = false

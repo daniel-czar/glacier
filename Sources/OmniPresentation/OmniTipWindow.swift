@@ -641,6 +641,9 @@ public final class OmniTipWindowController {
     public var onFocusLost: (() -> Void)?
     /// Writes plain text to the pasteboard; the host injects it.
     public var onCopy: ((String) -> Void)?
+    /// False while a selection edit still owns the clipboard: ↩ then keeps
+    /// Tip open for a retry. Tests replace it; the app reads the pasteboard.
+    var canCopyResult: @MainActor () -> Bool = { OmniPlainPasteboard.canCopyResult }
     /// ⇥ on a selection: the term and the cue as typed.
     public var onLensRequested: ((_ term: String, _ cue: String) -> Void)?
     private let presentsInterface: Bool
@@ -752,7 +755,7 @@ public final class OmniTipWindowController {
 
     /// ↩: the selected term as plain text, the pick stored, the tool closed.
     public func copyCurrentSelection() {
-        guard !isParked else { return }
+        guard !isParked, canCopyResult() else { return }
         guard let text = session.copyText, let onCopy else { return }
         onCopy(text)
         session.noteCopied()

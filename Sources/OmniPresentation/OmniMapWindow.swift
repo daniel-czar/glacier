@@ -1,4 +1,5 @@
 import AppKit
+import HyperOverlayRuntime
 import OmniCore
 import QuickLookUI
 
@@ -347,8 +348,7 @@ public final class OmniMapWindowController {
     public var onCloseRequested: (() -> Void)?
     public var onFocusLost: (() -> Void)?
     public var writePasteboardItem: (NSPasteboardItem) -> Bool = { item in
-        NSPasteboard.general.clearContents()
-        return NSPasteboard.general.writeObjects([item])
+        HostPasteboardWriter.writeItem(item)
     }
     public var isVisible: Bool { presentsInterface ? panel?.isVisible == true : session.isOpen }
     private let presentsInterface: Bool

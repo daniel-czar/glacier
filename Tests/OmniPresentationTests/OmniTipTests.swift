@@ -667,6 +667,32 @@ private let blurbPick = TipPick(term: "blurb", gloss: "back-cover summary", cue:
         #expect(cell.termLabel.frame.height >= cell.termLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: cell.termLabel.frame.width, height: .greatestFiniteMagnitude)).height ?? .infinity)
     }
 
+    @Test @MainActor func tipReturnWaitsWhileASelectionEditOwnsTheClipboard() async throws {
+        _ = NSApplication.shared
+        let fake = VolleyFake { _, _ in medicine }
+        let tip = session(fake)
+        let window = OmniTipWindowController(session: tip, presentsInterface: false)
+        var copied: [String] = []
+        var closed = 0
+        var clipboardIsFree = false
+        window.onCopy = { copied.append($0) }
+        window.onCloseRequested = { closed += 1 }
+        window.canCopyResult = { clipboardIsFree }
+        window.show(input: "medicine de name magen")
+        try await waitUntil { !tip.cells.isEmpty }
+        let term = try #require(tip.copyText)
+
+        window.copyCurrentSelection()
+        #expect(copied.isEmpty, "a staged selection edit keeps the clipboard")
+        #expect(closed == 0, "Tip stays open for a retry")
+
+        clipboardIsFree = true
+        window.copyCurrentSelection()
+        #expect(copied == [term])
+        #expect(closed == 1)
+        window.dismiss()
+    }
+
     @Test @MainActor func tipHintsChipsAndKeysFollowTheSelection() async throws {
         _ = NSApplication.shared
         let fake = VolleyFake { request, _ in request.near.isEmpty ? medicine : volley(names: ["Rennie", "Talcid", "Riopan"]) }

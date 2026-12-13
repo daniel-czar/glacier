@@ -147,6 +147,13 @@ public final class FocusOriginTracker {
         if let sourceBundleID {
             item.setString(sourceBundleID, forType: NSPasteboard.PasteboardType("org.nspasteboard.source"))
         }
+        return writeItem(item, to: pasteboard)
+    }
+
+    /// The editor must be able to consume the pending paste before another
+    /// host command replaces its contents. Private boards are independent.
+    public static func writeItem(_ item: NSPasteboardItem, to pasteboard: NSPasteboard = .general) -> Bool {
+        guard !SelectionEdit.isStagingPaste(on: pasteboard.name) else { return false }
         pasteboard.clearContents()
         return pasteboard.writeObjects([item])
     }

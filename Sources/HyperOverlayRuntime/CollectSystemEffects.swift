@@ -30,6 +30,10 @@ public final class CollectSystemEffects: CollectEffects {
     public func trusted() -> Bool { AXIsProcessTrusted() }
 
     public func waitForHyperRelease() async -> Bool {
+        await Self.waitForModifiersToLift()
+    }
+
+    static func waitForModifiersToLift() async -> Bool {
         let clock = ContinuousClock()
         let deadline = clock.now.advanced(by: Self.releaseWait)
         let held: CGEventFlags = [.maskCommand, .maskAlternate, .maskControl, .maskShift]

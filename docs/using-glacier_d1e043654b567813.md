@@ -110,6 +110,23 @@ with its gloss, the words and chips you used, the date and a count;
 something that does not exist; Tip does not check terms against any other
 source.
 
+## Clean up selected text
+
+Enable **Plain text** in **Settings → Shortcuts**. The suggested Hyper layout
+assigns **Hyper+0**. Select text in an editor and press the shortcut to remove
+rich formatting, bold and italic Markdown, and link markup. For example,
+`**[North](url)** / [[South|Southbound]]` becomes `North / Southbound`.
+
+To keep only the first linked alternative, open the command pad over the
+selection and add a space and `/keepfirst` after the imported text. You can
+also replace the pad input with just `/keepfirst`. Return previews the full
+replacement, which would be `North` in this example. Press Return again to
+apply it or Escape to cancel. Ordinary slashes such as `km/h` stay intact.
+
+Both actions run locally. They need macOS Accessibility access and a single
+editable selection. Glacier checks that the original selection is still there
+before pasting. Use the editor's Undo command to reverse the edit.
+
 ## Paper
 
 Type `pa` then Tab, or `/paper` followed by author names, a year and title

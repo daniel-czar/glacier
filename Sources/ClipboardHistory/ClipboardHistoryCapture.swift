@@ -58,7 +58,8 @@ public final class ClipboardHistoryCapture {
         sourceTransitionObserved = false
         guard revision != lastChangeCount else { return .ignored }
         lastChangeCount = revision
-        guard !settings.paused else { return .ignored }
+        guard !settings.paused, !SelectionEdit.isRestoredClipboardRevision(revision, on: pasteboard.name)
+        else { return .ignored }
         let itemTypes = (pasteboard.pasteboardItems ?? []).flatMap { $0.types.map(\.rawValue) }
         let types = Set((pasteboard.types ?? []).map(\.rawValue) + itemTypes)
         guard types.isDisjoint(with: Self.excludedTypes),
