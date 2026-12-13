@@ -2,26 +2,41 @@ import Foundation
 import Testing
 @testable import HyperOverlayCore
 
-/// The owner's live Keyboard Maestro manifest. Tests that read it are parity
-/// checks against the installed machine and skip where the file is absent.
-private let liveManifestURL = ProcessInfo.processInfo.environment["HYPER_OVERLAY_TEST_MANIFEST"]
-    .map { URL(fileURLWithPath: $0) }
-    ?? OverlayPaths.keyboardMaestroRoot.appendingPathComponent("hyper-overlays.json")
-private let requiresLiveManifest: ConditionTrait = .enabled(
-    if: FileManager.default.fileExists(atPath: liveManifestURL.path),
-    "live Keyboard Maestro manifest is not installed on this machine"
-)
+/// Exercise the legacy decoder independently of any installed shortcuts.
+/// Glacier's suggested layout is tested in GlacierModuleKitTests.
+func legacyHotKeyManifest() throws -> Data {
+    if let path = ProcessInfo.processInfo.environment["HYPER_OVERLAY_TEST_MANIFEST"] {
+        return try Data(contentsOf: URL(fileURLWithPath: path))
+    }
+    let codes = [
+        OverlayID.reference: 30, OverlayID.referenceSheet: 33, OverlayID.help: 4,
+        OverlayID.space: 49, OverlayID.webSearch: 42, OverlayID.zoxide: 6,
+        OverlayID.translate: 37, OverlayID.quickQuestion: 79, OverlayID.semanticTools: 46,
+        OverlayID.normalizeNote: 45, OverlayID.capture: 45, OverlayID.pronounce: 32,
+        OverlayID.express: 14, OverlayID.clipboard: 39, OverlayID.stash: 16,
+        OverlayID.collectAdd: 8, OverlayID.collectNext: 9, OverlayID.collectAll: 11,
+        OverlayID.collectClear: 27, OverlayID.equalize: 24, OverlayID.reveal: 15,
+        OverlayID.openNaturally: 31, OverlayID.jumpToRoot: 38, OverlayID.editInSublime: 1,
+        OverlayID.terminalHere: 17, OverlayID.copyPath: 35, OverlayID.fence: 13, OverlayID.gatherFiles: 5,
+    ]
+    let rows: [[String: Any]] = codes.map { id, code in
+        let enabled = id != OverlayID.referenceSheet && id != OverlayID.normalizeNote
+        return ["id": id, "native_implemented": true,
+                "native_hotkey": ["key_code": code, "modifiers": ["command", "option", "control", "shift"], "enabled": enabled]]
+    }
+    return try JSONSerialization.data(withJSONObject: ["overlays": rows])
+}
 
 private enum FixtureError: Error {
     case missingOverlay(String)
     case missingNativeHotkey(String)
 }
 
-private func mutatedLiveManifest(
+private func mutatedLegacyManifest(
     overlayID: String,
     mutate: (inout [String: Any]) -> Void
 ) throws -> Data {
-    let data = try HostManifestDocument.overlaysData(Data(contentsOf: liveManifestURL))
+    let data = try HostManifestDocument.overlaysData(legacyHotKeyManifest())
     var rows = try #require(try JSONSerialization.jsonObject(with: data) as? [[String: Any]])
     guard let index = rows.firstIndex(where: { $0["id"] as? String == overlayID }) else {
         throw FixtureError.missingOverlay(overlayID)
@@ -35,8 +50,8 @@ private func mutatedLiveManifest(
     return try JSONSerialization.data(withJSONObject: rows)
 }
 
-@Test(requiresLiveManifest) func manifestIncludesClipboardWithoutChangingExistingChords() throws {
-    let bindings = try HotKeyManifest.load(from: liveManifestURL)
+@Test func legacyManifestIncludesClipboardWithoutChangingExistingChords() throws {
+    let bindings = try HotKeyManifest.decode(legacyHotKeyManifest())
 
     #expect(bindings.count == 26)
     #expect(Set(bindings.map(\.overlayID)) == OverlayID.hotkeyIDs.subtracting([OverlayID.normalizeNote, OverlayID.referenceSheet]))
@@ -71,17 +86,17 @@ private func mutatedLiveManifest(
     #expect(!bindings.contains { $0.chord.keyCode == 40 })
 }
 
-@Test(requiresLiveManifest) func decoderRejectsInvalidHotkeyFields() throws {
-    let unknownModifier = try mutatedLiveManifest(overlayID: OverlayID.reference) {
+@Test func decoderRejectsInvalidHotkeyFields() throws {
+    let unknownModifier = try mutatedLegacyManifest(overlayID: OverlayID.reference) {
         $0["modifiers"] = ["caps_lock"]
     }
-    let invalidKeyCode = try mutatedLiveManifest(overlayID: OverlayID.reference) {
+    let invalidKeyCode = try mutatedLegacyManifest(overlayID: OverlayID.reference) {
         $0["key_code"] = 128
     }
-    let emptyModifiers = try mutatedLiveManifest(overlayID: OverlayID.reference) {
+    let emptyModifiers = try mutatedLegacyManifest(overlayID: OverlayID.reference) {
         $0["modifiers"] = []
     }
-    let duplicateModifier = try mutatedLiveManifest(overlayID: OverlayID.reference) {
+    let duplicateModifier = try mutatedLegacyManifest(overlayID: OverlayID.reference) {
         $0["modifiers"] = ["command", "command"]
     }
 
@@ -118,8 +133,8 @@ private func mutatedLiveManifest(
     #expect(ordered.modifiers == [.command, .option, .control, .shift])
 }
 
-@Test(requiresLiveManifest) func reorderedModifiersStillCollideInTheManifest() throws {
-    let collision = try mutatedLiveManifest(overlayID: OverlayID.help) {
+@Test func reorderedModifiersStillCollideInTheManifest() throws {
+    let collision = try mutatedLegacyManifest(overlayID: OverlayID.help) {
         $0["key_code"] = 30
         $0["modifiers"] = ["shift", "control", "option", "command"]
     }
@@ -127,17 +142,17 @@ private func mutatedLiveManifest(
     #expect(throws: Error.self) { try HotKeyManifest.decode(collision) }
 }
 
-@Test(requiresLiveManifest) func disabledBindingsDoNotReserveTheirFormerChord() throws {
-    let disabledCollision = try mutatedLiveManifest(overlayID: OverlayID.normalizeNote) {
+@Test func disabledBindingsDoNotReserveTheirFormerChord() throws {
+    let disabledCollision = try mutatedLegacyManifest(overlayID: OverlayID.normalizeNote) {
         $0["key_code"] = 30
     }
 
     #expect(try HotKeyManifest.decode(disabledCollision).count == 26)
-    let reenabledCollision = try mutatedLiveManifest(overlayID: OverlayID.normalizeNote) {
+    let reenabledCollision = try mutatedLegacyManifest(overlayID: OverlayID.normalizeNote) {
         $0["enabled"] = true
     }
     #expect(throws: Error.self) { try HotKeyManifest.decode(reenabledCollision) }
-    let invalidDisabledField = try mutatedLiveManifest(overlayID: OverlayID.normalizeNote) {
+    let invalidDisabledField = try mutatedLegacyManifest(overlayID: OverlayID.normalizeNote) {
         $0["key_code"] = 128
     }
     #expect(throws: Error.self) { try HotKeyManifest.decode(invalidDisabledField) }

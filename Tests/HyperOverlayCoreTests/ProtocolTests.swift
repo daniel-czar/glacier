@@ -65,15 +65,8 @@ private struct OverlayManifestFixtureRow: Codable {
     #expect(OverlayID.implemented == OverlayID.manifest)
 }
 
-/// The owner's live Keyboard Maestro manifest. Tests that read it are parity
-/// checks against the installed machine and skip where the file is absent.
-private let liveCutoverManifestURL = ProcessInfo.processInfo.environment["HYPER_OVERLAY_TEST_MANIFEST"]
-    .map { URL(fileURLWithPath: $0) }
-    ?? OverlayPaths.keyboardMaestroRoot.appendingPathComponent("hyper-overlays.json")
-
-@Test(.enabled(if: FileManager.default.fileExists(atPath: liveCutoverManifestURL.path), "live Keyboard Maestro manifest is not installed on this machine"))
-func realCutoverManifestMatchesImplementedOverlays() throws {
-    let data = try HostManifestDocument.overlaysData(Data(contentsOf: liveCutoverManifestURL))
+@Test func legacyManifestMatchesImplementedOverlays() throws {
+    let data = try HostManifestDocument.overlaysData(legacyHotKeyManifest())
     let rows = try JSONDecoder().decode([OverlayManifestFixtureRow].self, from: data)
     let nativeIDs = Set(rows.filter(\.nativeImplemented).map(\.id))
 
