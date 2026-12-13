@@ -286,7 +286,7 @@ private func footer(_ text: String, route: OmniPadRoute? = OmniPadRoute(provider
     controller.editor.setSelectedRange(NSRange(location: 2, length: 0))
     controller.textDidChange(change)
     #expect(controller.isCompletionVisible)
-    #expect(Set(controller.completionChoices.map(\.canonicalText)) == ["/todo", "/translate"])
+    #expect(Set(controller.completionChoices.map(\.canonicalText)) == ["/tip", "/todo", "/translate"])
     #expect(controller.completionMenu != nil)
     #expect(controller.routeLine == .hint(OmniCommandPadViewController.typingHint))
 
@@ -303,7 +303,11 @@ private func footer(_ text: String, route: OmniPadRoute? = OmniPadRoute(provider
     #expect(controller.editor.onArrow?(1) == true)
     #expect(controller.completionIndex == 1)
     #expect(controller.editor.onArrow?(1) == true)
+    #expect(controller.completionIndex == 2)
+    #expect(controller.editor.onArrow?(1) == true)
     #expect(controller.completionIndex == 0)
+    #expect(controller.editor.onArrow?(-1) == true)
+    #expect(controller.completionIndex == 2)
     #expect(controller.editor.onArrow?(-1) == true)
     #expect(controller.completionIndex == 1)
     #expect(controller.editor.onTab?() == true)
@@ -586,12 +590,39 @@ private func padKey(_ code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEven
     controller.textDidChange(Notification(name: NSText.didChangeNotification))
 }
 
+@Test @MainActor func tipSlashRouteFollowsTheTipActionAndKeepsTheCueLiteral() throws {
+    let controller = try paletteController()
+    var requested: [String] = []
+    controller.onTipRequested = { requested.append($0) }
+    controller.isActionAvailable = { $0 != "tool.tip" }
+    type("/ti", into: controller)
+    #expect(!controller.completionChoices.contains { $0.canonicalText == "/tip" }, "no completion while Tip is off")
+    type("/tip medicine de name magen", into: controller)
+    // Before Return the footer says Tip will not open, in words true for any
+    // reason (module off, offline, AI paused, no ready connection).
+    #expect(controller.footerState.routeLine == .attention("Tip is unavailable. See Settings."))
+    #expect(!controller.footerState.runEnabled && !controller.footerState.submits)
+    #expect(controller.submitLocalInput())
+    #expect(requested.isEmpty)
+    #expect(controller.footerState.routeLine == .notice("Tip is unavailable. See Settings."))
+
+    controller.isActionAvailable = { _ in true }
+    type("/ti", into: controller)
+    let tip = try #require(controller.completionItems.first { $0.choice.canonicalText == "/tip" })
+    #expect(tip.help.kind == "Tool · opens native panel")
+    type("/tip medicine de name magen", into: controller)
+    #expect(controller.footerState.routeLine == .outcome("Tip · opens native panel"))
+    #expect(controller.footerState.runEnabled)
+    #expect(controller.submitLocalInput())
+    #expect(requested == ["medicine de name magen"])
+}
+
 @Test @MainActor func bareSlashListsEveryCommandButTheAliasesWithHelp() throws {
     let controller = try paletteController()
     type("/", into: controller)
     #expect(controller.isCompletionVisible)
     let expected = (controller.parser.manifest.commands.filter { $0.role != .alias }.map(\.token)
-        + [OmniPronunciationRoute.token, OmniRecallRoute.token, OmniRatioRoute.token, OmniExpressRoute.token, OmniMapRoute.token, OmniCharactersRoute.token, OmniWeatherRoute.token, OmniQRRoute.token, OmniRegexRoute.token, OmniPaperRoute.token, "/calc"]
+        + [OmniPronunciationRoute.token, OmniRecallRoute.token, OmniRatioRoute.token, OmniExpressRoute.token, OmniMapRoute.token, OmniCharactersRoute.token, OmniWeatherRoute.token, OmniQRRoute.token, OmniRegexRoute.token, OmniPaperRoute.token, OmniTipRoute.token, "/calc"]
         + OmniClipboardRoute.tokens).sorted()
     #expect(controller.completionChoices.map(\.canonicalText) == expected)
     #expect(!controller.completionChoices.contains { $0.canonicalText == "/formal" || $0.canonicalText == "/retrieve" })

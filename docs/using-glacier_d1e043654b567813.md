@@ -4,7 +4,7 @@ alias: spin acoustic sun note guide another
 kind: reference
 title: Using Glacier
 created: '2026-11-04'
-updated: '2026-11-28'
+updated: '2026-12-13'
 summary: Practical setup, provider configuration and everyday tool behavior.
 tags: [glacier, macos, user-guide]
 ---
@@ -62,6 +62,53 @@ considerations quote the source and tell the draft what to do. Select the ones
 you want to carry into the reply, then choose a stance. The linked draft still
 uses your configured model and goes through the same fidelity review. Existing
 saved stance results remain readable.
+
+## Tip
+
+Tip helps with a word on the tip of your tongue, or with putting a vague idea
+into words. Type `tt` in the command pad and press Tab, or type `/tip` followed
+by a few loose words, such as `/tip book summary thing back` or
+`/tip medicine de name magen`. Words in any language work, without grammar; a
+language or region word says which language you want. Tip opens empty from
+`tt`; it does not take the pad's text or selection.
+
+Tip answers with a volley of about 18 guesses on four sides: **Names** (the
+specific thing), **Words** (the everyday term), **Umbrellas** (what it falls
+under) and **Nearby** (what turns up beside it). Most guesses are expected to
+be wrong; the summary line counts them. Terms you copied before answer first,
+under **Picked**, as soon as your words share one with the words you used then.
+
+- Arrows move through the grid while you keep typing. Return, the round copy
+  button or a click copies the selected term as plain text and closes.
+- **⇧↩ Nearer** turns the selected term into a `Near` chip and asks again
+  around it (three chips at most). Removing the last chip (its ×, or ⌫ at
+  the start of the field) goes back to the guesses from before that Nearer.
+- **↓** past the last row asks for terms not shown yet, below a line.
+- **⇥ Lens** opens the Concept lens on the term in the same panel, with a
+  `Tip · <your words>` chip. The first Escape returns to Tip as you left it;
+  the second closes. Lens is offered only while Concept Lens is enabled. If
+  Concept Lens generates only on request, it opens with the term and waits
+  for Return.
+
+Tip needs a configured model provider; without one, or offline or with AI
+paused, it is unavailable like Quick Question, and `/tip` says "Tip is
+unavailable. See Settings." With **Generate automatically while typing** off
+(the default for Tip's module), typing only marks the guesses on screen as out
+of date: press ⌘↩ to ask, or Return while nothing is selected or while the
+selected guess is one of the out-of-date ones (Return never copies those; it
+still copies a Picked term). Removing a Near chip can also bring the earlier
+guesses back marked out of date, waiting for ⌘↩ or Return. Nearer and ↓
+always ask. Holding ↓ stops at the last row; press it again there to ask for
+more.
+
+What leaves the Mac, sent to your chosen provider: the words you type; the
+terms you anchor with Nearer; and when you ask for more with ↓, every term on
+screen, Picked terms included. The picks file itself stays on this Mac:
+`~/Library/Application Support/Glacier/tip/picks.json` keeps each copied term
+with its gloss, the words and chips you used, the date and a count;
+**Settings → Tools & Data → Tip** shows how many there are. A guess can name
+something that does not exist; Tip does not check terms against any other
+source.
 
 ## Paper
 

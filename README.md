@@ -47,6 +47,7 @@ model provider.
 | Open an app or find a file | Launch's keyed app palette, or the launcher and local search over folders you choose |
 | Draft a reply, translate a passage or find better wording | Email, Message, Translate and Express |
 | Turn an idea into something you can see | Map's seven diagram forms and Concept Lens; copy image and text together |
+| Find the word on the tip of your tongue | Tip: a few loose words in, guesses from four sides out |
 | Work out dimensions, dates or a quick calculation | Ratio, Span and Calculator, on your Mac |
 | Make a QR code or find a symbol | QR, Characters and Emoji, without an AI key |
 | Find a paper and copy its citation | Paper searches OpenAlex and Crossref and copies a citation, DOI or BibTeX |
@@ -57,7 +58,7 @@ What each kind of tool connects to:
 | Tools | Connection |
 | :-- | :-- |
 | Local tools: Launch, search, Ratio, Span, Calculator, QR, Characters, Emoji | None. No account and no AI connection |
-| Writing and thinking tools: Email, Message, Translate, Express, Map, Concept Lens | **Your chosen provider and model**: Cerebras, OpenRouter, OpenAI, Anthropic or Ollama |
+| Writing and thinking tools: Email, Message, Translate, Express, Map, Concept Lens, Tip | **Your chosen provider and model**: Cerebras, OpenRouter, OpenAI, Anthropic or Ollama |
 | Paper, Weather, pronunciation | Their own services |
 
 Provider API charges are billed by the provider, separately from any ChatGPT
@@ -122,6 +123,7 @@ when you want the writing and thinking tools.
 | `/paper Cleveland McGill 1984 graphical perception` | Find a registry record and copy its citation | OpenAlex and Crossref |
 | `/map compare walking, cycling and taking the train` | Generate a visual comparison | Your model provider |
 | `/express Could we move our meeting to Thursday?` | Explore alternative wording | Your model provider |
+| `/tip book summary thing back` | Guesses for a word you are circling; copied terms stay on your Mac | Your model provider |
 
 For an email reply, bring in the message first, then add your direction after
 `/email`, such as "accept, but suggest Thursday at 14:00." Glacier keeps the
@@ -152,7 +154,7 @@ Getting started…** brings the setup back.
 | Login startup | Yours to pick | Set during setup or in Settings |
 
 [Using Glacier](docs/using-glacier_d1e043654b567813.md) covers provider setup,
-Express controls, settings and uninstalling. [Security](SECURITY.md) describes
+Express and Tip controls, settings and uninstalling. [Security](SECURITY.md) describes
 the boundaries and how to report a vulnerability.
 
 ## Find your way

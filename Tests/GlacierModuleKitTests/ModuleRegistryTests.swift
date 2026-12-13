@@ -6,9 +6,9 @@ import Testing
 @Test func builtInCatalogueCoversToolsAndExcludesZoxide() {
     let registry = ModuleRegistry.builtIn
     let tools = registry.descriptors.filter { $0.kind == .ephemeralTool }
-    #expect(tools.count == 15)
+    #expect(tools.count == 16)
     #expect(Set(tools.compactMap { $0.typedAliases.first }) ==
-            Set(["qq", "tr", "ln", "pr", "ex", "rc", "em", "st", "ra", "mp", "ch", "we", "qr", "rx", "pa"]))
+            Set(["qq", "tr", "ln", "pr", "ex", "rc", "em", "st", "ra", "mp", "ch", "we", "qr", "rx", "pa", "tt"]))
     #expect(registry.resolveSlash("/paper", settings: .init()).actionID == "tool.paper")
     #expect(registry.resolveTyped("cl", settings: .init()).actionID == "clipboard.history")
     #expect(registry.descriptor(for: "native.jump-to-root") != nil)
@@ -16,6 +16,36 @@ import Testing
     #expect(!registry.descriptors.contains { $0.moduleID == "rail" })
     #expect(!registry.descriptors.contains { $0.id.contains("zoxide") })
     #expect(registry.resolveSlash("/retrieve", settings: .init()).actionID == "command.find")
+}
+
+@Test func tipIsAModelToolWithTypedSlashAndShortcutRoutesUnderOneModule() throws {
+    let registry = ModuleRegistry.builtIn
+    let tool = try #require(registry.descriptor(for: "tool.tip"))
+    #expect(tool.moduleID == "tip" && tool.kind == .ephemeralTool && tool.hasShortcut)
+    #expect(tool.networkRequirement == .remoteAI && tool.modelCommandID == "tip.volley")
+    let slash = try #require(registry.descriptor(for: "command.tip"))
+    #expect(slash.moduleID == "tip" && slash.modelCommandID == nil && slash.networkRequirement == .remoteAI)
+    var settings = GlacierSettings()
+    #expect(registry.resolveTyped("tt", settings: settings) == .init(actionID: "tool.tip", status: .available))
+    #expect(registry.resolveSlash("/tip", settings: settings) == .init(actionID: "command.tip", status: .available))
+
+    settings.modules["tip"] = GlacierModuleSettings(enabled: false)
+    #expect(registry.resolveTyped("tt", settings: settings).status == .disabledModule)
+    #expect(registry.resolveSlash("/tip", settings: settings).status == .disabledModule)
+    #expect(registry.resolveAction("tool.tip", settings: settings).status == .disabledModule)
+    #expect(registry.shortcutState(for: "tool.tip", settings: settings).status == .disabledModule)
+
+    settings.modules["tip"] = GlacierModuleSettings(enabled: true)
+    settings.shortcuts["tool.tip"] = GlacierShortcutSettings(enabled: false, chord: nil)
+    #expect(registry.resolveTyped("tt", settings: settings).status == .available, "shortcut-off is not module-off")
+    #expect(registry.shortcutState(for: "tool.tip", settings: settings).status == .disabledShortcut)
+
+    settings.ai.offline = true
+    #expect(registry.resolveTyped("tt", settings: settings).status == .unavailable("Offline mode"))
+    #expect(registry.resolveSlash("/tip", settings: settings).status == .unavailable("Offline mode"))
+    settings.ai.offline = false
+    settings.ai.paused = true
+    #expect(registry.resolveTyped("tt", settings: settings).status == .unavailable("AI paused"))
 }
 
 @Test func disablingModuleClosesEveryRouteButDisablingShortcutDoesNot() throws {

@@ -20,6 +20,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
     case qr
     case regex
     case paper
+    case tip
 
     public var descriptor: OmniEphemeralToolDescriptor {
         switch self {
@@ -149,6 +150,14 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
                 routeTitle: "Paper", routeProviderLabel: "OpenAlex and Crossref", corpusID: "paper-copied",
                 abbreviation: "pa"
             )
+        case .tip:
+            // The divergent tool: guesses from four sides. Its pause is Quick answer's.
+            OmniEphemeralToolDescriptor(
+                id: "tip", title: "Tip", subtitle: "Guesses from four sides for a word you are circling",
+                inputPlaceholder: OmniTipViewController.placeholder, emptyResultHint: "",
+                routeTitle: "Tip", routeProviderLabel: "Provider", corpusID: "tip-picks",
+                abbreviation: "tt"
+            )
         }
     }
 
@@ -182,10 +191,11 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
         case .qr: "qr.generate"
         case .regex: "regex.write"
         case .paper: "paper.search"
+        case .tip: "tip.volley"
         }
     }
 
-    fileprivate var unavailableMessage: String {
+    var unavailableMessage: String {
         switch self {
         case .translation: "Translation is unavailable. Edit the text to try again."
         case .quickQuestion: "Quick Question is unavailable. Edit the text to try again."
@@ -202,10 +212,11 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
         case .qr: "QR is unavailable."
         case .regex: "Regex is unavailable. Edit the pattern or description to try again."
         case .paper: "Paper is unavailable. Your copied papers still answer."
+        case .tip: "Tip is unavailable. Your picks still answer."
         }
     }
 
-    fileprivate var missingConnectionMessage: String {
+    var missingConnectionMessage: String {
         switch self {
         case .translation: "Translation needs a configured language provider."
         case .quickQuestion: "Quick Question needs a configured language provider."
@@ -222,6 +233,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
         case .qr: "QR never generates through a model."
         case .regex: "Regex writing needs a configured language provider."
         case .paper: "Paper can suggest a search through the configured model when the registries find nothing."
+        case .tip: "Tip needs a configured language provider. Your picks still answer."
         }
     }
 }
@@ -235,7 +247,7 @@ public enum OmniEphemeralTools {
         preferences: OmniPreferencesStore? = nil
     ) -> OmniEphemeralProducer {
         if kind == .express { return OmniExpressModelProducer.make(environment: environment, preferences: preferences) }
-        if kind == .pronunciation || kind == .recall || kind == .emoji || kind == .stash || kind == .ratio || kind == .map || kind == .characters || kind == .weather || kind == .qr || kind == .regex || kind == .paper {
+        if kind == .pronunciation || kind == .recall || kind == .emoji || kind == .stash || kind == .ratio || kind == .map || kind == .characters || kind == .weather || kind == .qr || kind == .regex || kind == .paper || kind == .tip {
             return { _, _ in
                 throw EphemeralToolFailure(kind.missingConnectionMessage)
             }
@@ -309,6 +321,8 @@ public enum OmniEphemeralTools {
             throw EphemeralToolFailure("Regex uses its sheet and structured writer, never an ephemeral text request.")
         case .paper:
             throw EphemeralToolFailure("Paper searches citation registries in its own panel.")
+        case .tip:
+            throw EphemeralToolFailure("Tip uses its structured volley, never an ephemeral text request.")
         case .map:
             throw EphemeralToolFailure("Map uses its structured producer, never an ephemeral text request.")
         case .translation:

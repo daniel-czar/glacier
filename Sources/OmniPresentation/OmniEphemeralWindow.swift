@@ -11,6 +11,9 @@ public class OmniEphemeralTextView: NSTextView {
     var onCopySelected: (() -> Void)?
     var onLarger: (() -> Bool)?
     public var placeholderString: String?
+    /// Across a hand-over between tools in one panel, a held Tab or esc must
+    /// act once: its repeats are dropped (Tip's field; a lens with an origin).
+    public var ignoresRepeatedTabAndEscape = false
     public var firstLineReservedWidth: CGFloat = 0 {
         didSet { if firstLineReservedWidth != oldValue { needsDisplay = true } }
     }
@@ -31,6 +34,7 @@ public class OmniEphemeralTextView: NSTextView {
 
     public override func keyDown(with event: NSEvent) {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        if ignoresRepeatedTabAndEscape, event.isARepeat, event.keyCode == 48 || event.keyCode == 53 { return }
         if event.keyCode == 53 {
             if hasMarkedText() {
                 // Consuming composition here avoids bubbling Escape to the
@@ -69,6 +73,18 @@ public class OmniEphemeralTextView: NSTextView {
     }
 }
 
+/// Where a surface opened from a selection came from: the chip reads
+/// `↩ Tip · <cue>`, and `esc` returns there once before it closes.
+public struct OmniToolOrigin: Equatable, Sendable {
+    public let tool: String
+    public let detail: String
+
+    public init(tool: String, detail: String) {
+        self.tool = tool
+        self.detail = detail
+    }
+}
+
 @MainActor
 public final class OmniEphemeralViewController: NSViewController, NSTextViewDelegate, OmniDrawnPreviewProviding {
     public static let preferredSize = NSSize(width: OmniPadPlacement.width, height: 106)
@@ -84,8 +100,13 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
     public let keyHintsView = OmniKeyHintsView()
     public let provenanceChip = OmniProvenanceChip()
     public private(set) var provenance: OmniPadProvenance?
+    /// The origin chip (no ×): set only when another tool handed its selection over.
+    public let originChip = OmniLabelledChip(symbolName: "arrow.uturn.backward", separator: " · ")
+    public private(set) var origin: OmniToolOrigin?
     public private(set) var pronunciation: OmniPronunciationPresentation?
     public var onCloseRequested: (() -> Void)?
+    /// A click on the origin chip: back to where the term came from.
+    public var onReturnRequested: (() -> Void)?
     public var onCopyRequested: (() -> Void)?
     public var onCopyAllRequested: (() -> Void)?
     public var onCopySelectedRequested: (() -> Void)?
@@ -180,6 +201,9 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
         provenanceChip.setAccessibilityIdentifier("omni.ephemeral.provenance")
         provenanceChip.usesCompactLabel = true
         provenanceChip.onClear = { [weak self] in self?.dropCapturedSelection() }
+        originChip.setAccessibilityIdentifier("omni.ephemeral.origin")
+        originChip.onPress = { [weak self] in self?.onReturnRequested?() }
+        originChip.isHidden = true
         wordCountLabel.font = .systemFont(ofSize: 12)
         wordCountLabel.textColor = OmniFrostedStyle.secondaryInk
         wordCountLabel.alignment = .right
@@ -213,7 +237,7 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
             self?.submitOrCopy()
         }
         resultFade.setAccessibilityIdentifier("omni.ephemeral.result-fade")
-        for child in [inputScroll, provenanceChip, wordCountLabel, footerSeparator,
+        for child in [inputScroll, provenanceChip, originChip, wordCountLabel, footerSeparator,
                       statusLabel, routeLabel, keyHintsView, copyButton, toolPill] as [NSView] {
             root.addSubview(child)
         }
@@ -246,6 +270,11 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
         if isViewLoaded { render() }
     }
 
+    public func setOrigin(_ value: OmniToolOrigin?) {
+        origin = value
+        if isViewLoaded { render() }
+    }
+
     public func dropCapturedSelection() {
         provenance = nil
         session.inputChanged("")
@@ -257,11 +286,19 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
     public func render() {
         guard isViewLoaded else { return }
         if !session.outputIsCurrent { conceptPreview.close() }
-        if !session.isOpen { provenance = nil }
+        if !session.isOpen {
+            provenance = nil
+            origin = nil
+        }
         if editor.string != session.input { editor.string = session.input }
         editor.needsDisplay = true
         provenanceChip.provenance = provenance
         provenanceChip.isHidden = provenance == nil
+        originChip.prefix = origin?.tool ?? ""
+        originChip.value = origin?.detail ?? ""
+        originChip.isHidden = origin == nil || provenance != nil
+        editor.ignoresRepeatedTabAndEscape = origin != nil
+        resultTextView.ignoresRepeatedTabAndEscape = origin != nil
         wordCountLabel.isHidden = provenance == nil
         let words = session.input.split(whereSeparator: \.isWhitespace).count
         wordCountLabel.stringValue = "\(words) \(words == 1 ? "word" : "words")"
@@ -346,8 +383,10 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
             keyHintsView.hints = [.init("↩", session.outputIsCurrent ? "Replay" : "Pronounce"),
                                   .init("esc", "Stop and close")]
         } else {
+            // Opened from another tool's selection, esc goes back there once.
             keyHintsView.hints = (copyButton.isEnabled ? [.init("↩", generate ? "Generate" : "Copy and close")] : [])
-                + (hasDrawing && session.outputIsCurrent ? [.init("␣", "Larger")] : []) + [.init("esc", "Close")]
+                + (hasDrawing && session.outputIsCurrent ? [.init("␣", "Larger")] : [])
+                + [.init("esc", origin.map { "Back to \($0.tool)" } ?? "Close")]
         }
         if isDrawnConcept {
             let reason = session.outputIsCurrent ? session.conceptLens?.failureReason : nil
@@ -489,7 +528,7 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
         let hasDrawing = isDrawnConcept && session.conceptLens?.map != nil
         let resultTextHeight = hasDrawing ? conceptDrawing.arrange(width: contentWidth)
             : isExpress ? expressResultsView.contentHeight : textHeight(resultTextView, width: contentWidth)
-        let chipHeight: CGFloat = provenance == nil ? 0 : 38
+        let chipHeight: CGFloat = provenance == nil && origin == nil ? 0 : 38
         let noticeHeight: CGFloat = statusLabel.isHidden ? 0 : ceil(statusLabel.sizeThatFits(NSSize(width: contentWidth, height: 200)).height) + 12
         let narrow = width < 540 || isPronunciation
             && pronunciationRoute.fittingWidth + keyHintsView.fittingWidth + 86 > width
@@ -507,6 +546,7 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
             onSizeChanged?(view.frame.size)
         }
         provenanceChip.frame = NSRect(x: 16, y: height - 38, width: min(max(1, width - 124), provenanceChip.fittingWidth), height: 26)
+        originChip.frame = NSRect(x: 16, y: height - 38, width: min(max(1, width - 32), originChip.fittingWidth), height: OmniLabelledChip.height)
         wordCountLabel.frame = NSRect(x: width - 100, y: height - 34, width: 82, height: 18)
         inputScroll.frame = NSRect(x: 18, y: height - chipHeight - inputHeight + 14, width: contentWidth, height: inputHeight - 26)
         editor.frame.size = NSSize(width: contentWidth, height: max(inputTextHeight, inputScroll.contentSize.height))
@@ -618,6 +658,9 @@ public final class OmniEphemeralWindowController {
     public var onCloseRequested: (() -> Void)?
     public var onFocusLost: (() -> Void)?
     public var onCopy: ((String) -> Void)?
+    /// With an origin chip, the first `esc` (or a click on the chip) comes here
+    /// instead of closing. Copying still closes.
+    public var onReturnRequested: (() -> Void)?
     /// Drawn tools write exactly one item, retaining both representations.
     public var writePasteboardItem: (NSPasteboardItem) -> Bool = { item in
         NSPasteboard.general.clearContents()
@@ -636,7 +679,8 @@ public final class OmniEphemeralWindowController {
         viewController = OmniEphemeralViewController(session: session)
         self.presentsInterface = presentsInterface
         session.onChange = { [weak viewController] in viewController?.render() }
-        viewController.onCloseRequested = { [weak self] in self?.requestClose() }
+        viewController.onCloseRequested = { [weak self] in self?.requestEscape() }
+        viewController.onReturnRequested = { [weak self] in self?.requestReturn() }
         viewController.onCopyRequested = { [weak self] in self?.copyCurrentOutput() }
         viewController.onCopyAllRequested = { [weak self] in self?.copyAllExpressOptions() }
         viewController.onCopySelectedRequested = { [weak self] in self?.copyCurrentOutput() }
@@ -648,10 +692,12 @@ public final class OmniEphemeralWindowController {
         viewController.onSizeChanged = { [weak self] size in self?.resize(to: size) }
     }
 
-    public func show(input: String, notice: String? = nil, provenance: OmniPadProvenance? = nil, reusing reusedPanel: NSPanel? = nil, submitImmediately: Bool = false) {
+    public func show(input: String, notice: String? = nil, provenance: OmniPadProvenance? = nil, reusing reusedPanel: NSPanel? = nil,
+                     submitImmediately: Bool = false, origin: OmniToolOrigin? = nil) {
         anchorFrame = reusedPanel?.frame
         session.open(input: input, notice: notice)
         viewController.loadViewIfNeeded()
+        viewController.setOrigin(origin)
         viewController.setProvenance(provenance)
         viewController.clearUndoHistory()
         let visibleFrame = reusedPanel?.screen?.visibleFrame ?? Self.targetVisibleFrame()
@@ -674,7 +720,7 @@ public final class OmniEphemeralWindowController {
         created.contentViewController = viewController
         created.initialFirstResponder = viewController.editor
         created.setAccessibilityIdentifier("omni.ephemeral.panel.\(session.descriptor.id)")
-        created.onCloseRequested = { [weak self] in self?.requestClose() }
+        created.onCloseRequested = { [weak self] in self?.requestEscape() }
         created.onFocusLost = { [weak self] in self?.requestFocusLoss() }
         created.onCopyRequested = { [weak self] in self?.copyCurrentOutput() }
         created.onCopyAllRequested = session.descriptor.resultStyle == .express ? { [weak self] in self?.copyAllExpressOptions() } : nil
@@ -769,6 +815,24 @@ public final class OmniEphemeralWindowController {
             return
         }
         if let onCloseRequested { onCloseRequested() } else { dismiss() }
+    }
+
+    /// `esc`: Quick Look first, then the origin once, then close.
+    public func requestEscape() {
+        if viewController.conceptPreview.isPresenting {
+            viewController.conceptPreview.close()
+            return
+        }
+        if viewController.origin != nil, let onReturnRequested {
+            onReturnRequested()
+            return
+        }
+        requestClose()
+    }
+
+    private func requestReturn() {
+        guard viewController.origin != nil, let onReturnRequested else { return }
+        onReturnRequested()
     }
 
     private func requestFocusLoss() {

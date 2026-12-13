@@ -38,7 +38,8 @@ public final class OmniNativeWorkspaceController {
     /// Invalidates the UI revision before provider credentials/routes change, so queued old deltas cannot render.
     public func invalidateModelSessions() {
         guard let id = visibleEphemeralToolID,
-              ["translate", "quick-question", "concept-lens", "pronunciation", "express", "map", "recall", "regex", "emoji", "paper"].contains(id) else { return }
+              ["translate", "quick-question", "concept-lens", "pronunciation", "express", "map", "recall", "regex", "emoji", "paper", "tip"].contains(id) else { return }
+        // A lens opened from Tip closes with the Tip parked behind it.
         dismissEphemeralTool(restoreFocus: false)
     }
 
@@ -53,14 +54,27 @@ public final class OmniNativeWorkspaceController {
         if let visibleEphemeralToolID {
             let actionID = "tool.\(visibleEphemeralToolID)"
             if !canInvoke(actionID) {
-                dismissEphemeralTool(restoreFocus: false)
+                if let lens = ephemeralTool, parkedTip != nil, canInvoke("tool.tip") {
+                    // The lens Tip opened became unavailable, Tip did not: back to Tip.
+                    returnToTip(from: lens)
+                } else {
+                    dismissEphemeralTool(restoreFocus: false)
+                }
             }
+        }
+        // A Tip parked behind its lens is not the visible tool: with Tip off it
+        // is discarded, and the lens loses its way back (chip and esc hint).
+        if parkedTip != nil, !canInvoke("tool.tip") {
+            discardParkedTip()
+            ephemeralTool?.onReturnRequested = nil
+            ephemeralTool?.viewController.setOrigin(nil)
         }
         ephemeralTool?.session.refreshAutomaticRequestMode()
         mapTool?.session.refreshAutomaticRequestMode()
         recallTool?.session.refreshAutomaticRequestMode()
         regexTool?.session.refreshAutomaticRequestMode()
         emojiTool?.session.refreshAutomaticRequestMode()
+        tipTool?.session.refreshAutomaticRequestMode()
         let remoteEnabled = environment.remoteServicesEnabled()
         if lastRemoteServicesEnabled && !remoteEnabled,
            ephemeralTool?.session.descriptor.id == OmniEphemeralToolKind.pronunciation.descriptor.id {
@@ -99,6 +113,7 @@ public final class OmniNativeWorkspaceController {
         if let tool = qrTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.qr"); tool.viewController.render() }
         if let tool = regexTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.regex"); tool.viewController.render() }
         if let tool = paperTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.paper"); tool.viewController.render() }
+        if let tool = tipTool { tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.tip"); tool.viewController.render() }
     }
     public let quickPadController: OmniCommandPadViewController
     public private(set) var quickPanel: OmniCommandPadPanel?
@@ -118,6 +133,11 @@ public final class OmniNativeWorkspaceController {
     public private(set) var qrTool: OmniQRWindowController?
     public private(set) var regexTool: OmniRegexWindowController?
     public private(set) var paperTool: OmniPaperWindowController?
+    public private(set) var tipTool: OmniTipWindowController?
+    /// Tip while the Concept lens it opened (⇥) holds the panel. No
+    /// mutual-exclusion chain reads it; `esc` in that lens brings it back,
+    /// anything else discards it.
+    public private(set) var parkedTip: OmniTipWindowController?
     /// The stash tool whose paste chain is running (see `pasteStashEntry`).
     private var stashPasteInFlight: ObjectIdentifier?
     public private(set) var captureTool: OmniCaptureWindowController?
@@ -201,6 +221,7 @@ public final class OmniNativeWorkspaceController {
     private let recallSessionFactory: @MainActor () -> OmniRecallSession
     private let regexSessionFactory: @MainActor () -> OmniRegexSession
     private let paperSessionFactory: @MainActor () -> OmniPaperSession
+    private let tipSessionFactory: @MainActor () -> OmniTipSession
     private let paperURLOpener: @MainActor (URL) -> Void
     private let characterWriter: @MainActor (String) -> Bool
     private let characterInsert: @MainActor (String, PasteTarget?, () -> Void, () -> Bool, () -> Bool) async -> TextInsertionOutcome
@@ -382,6 +403,7 @@ public final class OmniNativeWorkspaceController {
         recallSessionFactory: (@MainActor () -> OmniRecallSession)? = nil,
         regexSessionFactory: (@MainActor () -> OmniRegexSession)? = nil,
         paperSessionFactory: (@MainActor () -> OmniPaperSession)? = nil,
+        tipSessionFactory: (@MainActor () -> OmniTipSession)? = nil,
         paperURLOpener: (@MainActor (URL) -> Void)? = nil,
         emojiSessionFactory: (@MainActor () -> OmniEmojiSession)? = nil,
         charactersSessionFactory: (@MainActor () -> OmniCharactersSession)? = nil,
@@ -398,6 +420,7 @@ public final class OmniNativeWorkspaceController {
         self.recallSessionFactory = recallSessionFactory ?? { OmniRecall.makeSession(environment: environment, preferences: store) }
         self.regexSessionFactory = regexSessionFactory ?? { OmniRegex.makeSession(environment: environment) }
         self.paperSessionFactory = paperSessionFactory ?? { GlacierPaper.makeSession(environment: environment, preferences: store) }
+        self.tipSessionFactory = tipSessionFactory ?? { OmniTip.makeSession(environment: environment, preferences: store) }
         self.paperURLOpener = paperURLOpener ?? { if presentsInterface { NSWorkspace.shared.open($0) } }
         self.emojiSessionFactory = emojiSessionFactory ?? { OmniEmoji.makeSession(environment: environment, preferences: store) }
         self.charactersSessionFactory = charactersSessionFactory ?? { OmniCharacters.makeSession(environment: environment) }
@@ -668,6 +691,8 @@ public final class OmniNativeWorkspaceController {
     /// search in one method also avoids a large coalescing expression at each route.
     private func relinquishVisibleToolPanel() -> NSPanel? {
         foregroundBeforeToolRelinquish = hasForegroundSurface
+        // Another tool replaces the lens Tip opened: there is no Tip to return to.
+        discardParkedTip()
         if let tool = ephemeralTool, tool.isVisible { return tool.relinquishPanelForReplacement() }
         if let tool = recallTool, tool.isVisible { return tool.relinquishPanelForReplacement() }
         if let tool = emojiTool, tool.isVisible { return tool.relinquishPanelForReplacement() }
@@ -689,6 +714,11 @@ public final class OmniNativeWorkspaceController {
         if let tool = paperTool, tool.isVisible {
             let panel = tool.relinquishPanelForReplacement()
             paperTool = nil
+            tool.dismiss()
+            return panel
+        }
+        if let tool = tipTool, tool.isVisible {
+            let panel = tool.relinquishPanelForReplacement()
             tool.dismiss()
             return panel
         }
@@ -737,6 +767,7 @@ public final class OmniNativeWorkspaceController {
         if kind == .qr { return await beginQRFromSelection() }
         if kind == .regex { return await beginRegexFromSelection() }
         if kind == .paper { return beginPaper() }
+        if kind == .tip { return beginTip() }
         let previousRecall = recallTool.flatMap { $0.isVisible ? $0 : nil }
         let previousEmoji = emojiTool.flatMap { $0.isVisible ? $0 : nil }
         let previousCharacters = charactersTool.flatMap { $0.isVisible ? $0 : nil }
@@ -747,6 +778,7 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
 
         // A different K/L/M tool takes the current field and its capture chip
         // into a fresh disposable session. The foreground is now Omni itself,
@@ -765,11 +797,11 @@ public final class OmniNativeWorkspaceController {
         let input: String
         let notice: String?
         let provenance: OmniPadProvenance?
-        if kind == .pronunciation || previousStash != nil || previousRatio != nil || previousWeather != nil || previousQR != nil || previousRegex != nil || wasPaperVisible,
-           previousTool != nil || previousRecall != nil || previousCharacters != nil || previousEmoji != nil || previousStash != nil || previousRatio != nil || previousMap != nil || previousWeather != nil || previousQR != nil || previousRegex != nil || wasPaperVisible {
+        if kind == .pronunciation || previousStash != nil || previousRatio != nil || previousWeather != nil || previousQR != nil || previousRegex != nil || wasPaperVisible || previousTip != nil,
+           previousTool != nil || previousRecall != nil || previousCharacters != nil || previousEmoji != nil || previousStash != nil || previousRatio != nil || previousMap != nil || previousWeather != nil || previousQR != nil || previousRegex != nil || wasPaperVisible || previousTip != nil {
             // U starts from an external selection or an empty input, never
             // a retained field from another tool or the clipboard. A stash
-            // search, ratio, or weather place is not transferable material.
+            // search, ratio, weather place or Tip cue is not transferable material.
             input = ""
             notice = nil
             provenance = nil
@@ -863,6 +895,8 @@ public final class OmniNativeWorkspaceController {
             let selection = provenance == nil ? nil : quickSelectionText
             return beginRegex(input: selection ?? "", selection: selection, anchor: anchor, provenance: provenance)
         }
+        // Tip opens empty; the pad's chip and text stay behind.
+        if kind == .tip { return beginTip(input: "", anchor: anchor) }
         if kind == .map {
             let provenance = quickPadController.provenance
             let selection = provenance == nil ? "" : (quickSelectionText ?? "")
@@ -896,9 +930,10 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let carriedProvenance = previousCharacters?.viewController.provenance ?? previousTool?.viewController.provenance ?? previousMap?.viewController.provenance
         let reusedPanel = relinquishVisibleToolPanel()
-        if previousCharacters == nil && previousTool == nil && previousRecall == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible {
+        if previousCharacters == nil && previousTool == nil && previousRecall == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent()
@@ -961,11 +996,12 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let provenance = previousTool?.viewController.provenance ?? previousCharacters?.viewController.provenance
             ?? previousEmoji?.viewController.provenance ?? previousMap?.viewController.provenance
         let reusedPanel = relinquishVisibleToolPanel()
         if previousTool == nil && previousRecall == nil && previousEmoji == nil && previousCharacters == nil
-            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitInput == nil && anchor == nil {
+            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil && explicitInput == nil && anchor == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
@@ -1060,9 +1096,10 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let input = explicitIntent ?? previous?.session.input ?? previousCharacters?.session.input ?? previousEmoji?.session.input ?? previousMap?.session.input ?? ""
         let reusedPanel = relinquishVisibleToolPanel()
-        if previous == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitIntent == nil {
+        if previous == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil && explicitIntent == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitIntent != nil || anchor != nil)
@@ -1109,8 +1146,9 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let reusedPanel = relinquishVisibleToolPanel()
-        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && !fromPad {
+        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil && !fromPad {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: fromPad || anchor != nil)
@@ -1167,8 +1205,9 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let reusedPanel = relinquishVisibleToolPanel()
-        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitInput == nil {
+        if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil && explicitInput == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
@@ -1215,13 +1254,14 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let input = explicitInput ?? previousTool?.session.input ?? previousRecall?.session.input
             ?? previousCharacters?.session.input ?? previousEmoji?.session.input ?? previousMap?.session.input ?? ""
         let provenance = explicitProvenance ?? previousTool?.viewController.provenance ?? previousCharacters?.viewController.provenance ?? previousEmoji?.viewController.provenance
             ?? previousMap?.viewController.provenance
         let reusedPanel = relinquishVisibleToolPanel()
         if previousTool == nil && previousRecall == nil && previousCharacters == nil && previousEmoji == nil && previousStash == nil
-            && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && explicitInput == nil && anchor == nil {
+            && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil && explicitInput == nil && anchor == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
         let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
@@ -1268,9 +1308,10 @@ public final class OmniNativeWorkspaceController {
         let previousQR = qrTool.flatMap { $0.isVisible ? $0 : nil }
         let previousRegex = regexTool.flatMap { $0.isVisible ? $0 : nil }
         let wasPaperVisible = paperTool?.isVisible == true
+        let previousTip = tipTool.flatMap { $0.isVisible ? $0 : nil }
         let reusedPanel = relinquishVisibleToolPanel()
         if previousTool == nil && previousRecall == nil && previousEmoji == nil && previousCharacters == nil
-            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible
+            && previousStash == nil && previousRatio == nil && previousMap == nil && previousWeather == nil && previousQR == nil && previousRegex == nil && !wasPaperVisible && previousTip == nil
             && explicitInput == nil && anchor == nil {
             focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
         }
@@ -1427,6 +1468,99 @@ public final class OmniNativeWorkspaceController {
         }
     }
 
+    /// Tip: `tt` + Tab or `/tip`. It opens empty (or on the slash cue); ↩
+    /// copies the selected term and keeps the pick, ⇥ hands the term to the
+    /// Concept lens in the same panel.
+    @discardableResult
+    public func beginTip(input explicitInput: String? = nil, anchor: NSPanel? = nil) -> Bool {
+        guard canInvoke("tool.tip") else { return false }
+        let hadVisibleTool = isEphemeralToolVisible
+        let reusedPanel = relinquishVisibleToolPanel()
+        if !hadVisibleTool && explicitInput == nil && anchor == nil {
+            focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
+        }
+        let intent = reserveForegroundIntent(preservingExistingOrigin: explicitInput != nil || anchor != nil)
+        beforeOmniForeground?()
+        guard canInvoke("tool.tip"), isCurrent(intent), !isQuitting else { reusedPanel?.orderOut(nil); return false }
+        if explicitInput != nil {
+            setQuickText("")
+            setQuickProvenance(nil)
+        }
+        dismissQuickPad(restoreFocus: false)
+        saveActiveComposerDraft()
+        workspace.hideWorkspace()
+        settingsWindow?.orderOut(nil)
+        if case .attached = foreground.snapshot().foreground { foreground.detachAttachedResult() }
+        let tool = OmniTipWindowController(session: tipSessionFactory(), presentsInterface: presentsInterface)
+        tool.viewController.toolPill.shortcutLabel = environment.shortcutLabel("tool.tip")
+        tool.viewController.isLensAvailable = { [weak self] in self?.canInvoke("tool.concept-lens") == true }
+        tool.onCloseRequested = { [weak self] in self?.dismissEphemeralTool(restoreFocus: true) }
+        tool.onFocusLost = { [weak self] in self?.dismissEphemeralTool(restoreFocus: false) }
+        tool.onCopy = { [weak self] text in self?.pasteboardWriter(text) }
+        tool.onLensRequested = { [weak self, weak tool] term, cue in
+            guard let self, let tool else { return }
+            self.openLens(fromTip: tool, term: term, cue: cue)
+        }
+        tipTool = tool
+        _ = sharedForeground.show("omni-ephemeral")
+        tool.show(input: explicitInput ?? "", reusing: reusedPanel ?? anchor)
+        return true
+    }
+
+    /// ⇥ in Tip: the ordinary Concept lens on the selected term, in Tip's
+    /// panel, with a `Tip · <cue>` chip. Tip is parked, not closed: the lens's
+    /// first `esc` brings it back as it was left. No foreground intent is
+    /// reserved here, because that would close Tip. With the lens unavailable
+    /// nothing happens and Tip keeps its panel.
+    private func openLens(fromTip tool: OmniTipWindowController, term: String, cue: String) {
+        guard tipTool === tool, tool.isVisible, !isQuitting, canInvoke("tool.concept-lens") else { return }
+        captureRevision += 1
+        interactionRevision += 1
+        let panel = tool.park()
+        tipTool = nil
+        parkedTip = tool
+        guard showEphemeralTool(.conceptLens, input: term, notice: nil, provenance: nil, reusing: panel,
+                                origin: OmniToolOrigin(tool: "Tip", detail: cue)),
+              let lens = ephemeralTool else {
+            discardParkedTip()
+            return
+        }
+        lens.onReturnRequested = { [weak self, weak lens] in
+            guard let self, let lens else { return }
+            self.returnToTip(from: lens)
+        }
+    }
+
+    /// The lens's first `esc` (or a click on its chip): Tip in the same
+    /// panel with its cue, anchors, volleys, dimming and selection, and no
+    /// request for what is on screen. The lens's own work is cancelled.
+    private func returnToTip(from lens: OmniEphemeralWindowController) {
+        // A stale lens (replaced, or quitting) has nothing to return to and
+        // must not close whatever is current.
+        guard ephemeralTool === lens, !isQuitting else { return }
+        // The current lens with no Tip behind it (or with Tip switched off)
+        // closes as an ordinary lens.
+        guard let tip = parkedTip, canInvoke("tool.tip") else {
+            discardParkedTip()
+            dismissEphemeralTool(restoreFocus: true)
+            return
+        }
+        captureRevision += 1
+        interactionRevision += 1
+        let panel = lens.relinquishPanelForReplacement()
+        ephemeralTool = nil
+        lens.dismiss()
+        parkedTip = nil
+        tipTool = tip
+        tip.resume(reusing: panel)
+    }
+
+    private func discardParkedTip() {
+        guard let parked = parkedTip else { return }
+        parkedTip = nil
+        parked.dismiss()
+    }
+
     /// ↩ applies the entry where the tool was opened from (C94): Clipboard's
     /// targeted paste, then close. The entry stays on the stack (paste is
     /// apply, not pop). Without a paste target or Accessibility the entry is
@@ -1463,7 +1597,8 @@ public final class OmniNativeWorkspaceController {
 
     private func showEphemeralTool(
         _ kind: OmniEphemeralToolKind, input: String, notice: String?,
-        provenance: OmniPadProvenance?, reusing reusedPanel: NSPanel? = nil
+        provenance: OmniPadProvenance?, reusing reusedPanel: NSPanel? = nil,
+        origin: OmniToolOrigin? = nil
     ) -> Bool {
         guard !isQuitting, canInvoke("tool.\(kind.descriptor.id)") else {
             reusedPanel?.orderOut(nil)
@@ -1493,7 +1628,8 @@ public final class OmniNativeWorkspaceController {
         _ = sharedForeground.show("omni-ephemeral")
         tool.show(
             input: input, notice: notice, provenance: provenance, reusing: reusedPanel,
-            submitImmediately: kind == .pronunciation && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            submitImmediately: kind == .pronunciation && !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+            origin: origin
         )
         return true
     }
@@ -1640,6 +1776,7 @@ public final class OmniNativeWorkspaceController {
     public var isEphemeralToolVisible: Bool {
         ephemeralTool?.isVisible == true || recallTool?.isVisible == true || emojiTool?.isVisible == true
             || stashTool?.isVisible == true || ratioTool?.isVisible == true || mapTool?.isVisible == true || charactersTool?.isVisible == true || weatherTool?.isVisible == true || qrTool?.isVisible == true || regexTool?.isVisible == true || paperTool?.isVisible == true
+            || tipTool?.isVisible == true
     }
     public var visibleEphemeralToolID: String? {
         if recallTool?.isVisible == true { return OmniEphemeralToolKind.recall.descriptor.id }
@@ -1652,13 +1789,15 @@ public final class OmniNativeWorkspaceController {
         if qrTool?.isVisible == true { return OmniEphemeralToolKind.qr.descriptor.id }
         if regexTool?.isVisible == true { return OmniEphemeralToolKind.regex.descriptor.id }
         if paperTool?.isVisible == true { return OmniEphemeralToolKind.paper.descriptor.id }
+        if tipTool?.isVisible == true { return OmniEphemeralToolKind.tip.descriptor.id }
         return ephemeralTool?.isVisible == true ? ephemeralTool?.session.descriptor.id : nil
     }
 
     public func dismissEphemeralTool(restoreFocus: Bool) {
         captureRevision += 1
         interactionRevision += 1
-        guard ephemeralTool != nil || recallTool != nil || emojiTool != nil || stashTool != nil || ratioTool != nil || mapTool != nil || charactersTool != nil || weatherTool != nil || qrTool != nil || regexTool != nil || paperTool != nil else { return }
+        guard ephemeralTool != nil || recallTool != nil || emojiTool != nil || stashTool != nil || ratioTool != nil || mapTool != nil || charactersTool != nil || weatherTool != nil || qrTool != nil || regexTool != nil || paperTool != nil
+            || tipTool != nil || parkedTip != nil else { return }
         let tool = ephemeralTool
         let recall = recallTool
         let emoji = emojiTool
@@ -1670,6 +1809,8 @@ public final class OmniNativeWorkspaceController {
         let qr = qrTool
         let regex = regexTool
         let paper = paperTool
+        let tip = tipTool
+        let parked = parkedTip
         ephemeralTool = nil
         recallTool = nil
         emojiTool = nil
@@ -1682,6 +1823,8 @@ public final class OmniNativeWorkspaceController {
         qrTool = nil
         regexTool = nil
         paperTool = nil
+        tipTool = nil
+        parkedTip = nil
         tool?.dismiss()
         recall?.dismiss()
         emoji?.dismiss()
@@ -1693,6 +1836,8 @@ public final class OmniNativeWorkspaceController {
         qr?.dismiss()
         regex?.dismiss()
         paper?.dismiss()
+        tip?.dismiss()
+        parked?.dismiss()
         if sharedForeground.activeOverlay == "omni-ephemeral" { _ = sharedForeground.close() }
         if restoreFocus { restoreOrigin() }
     }
@@ -2051,6 +2196,9 @@ public final class OmniNativeWorkspaceController {
             let provenance = self.quickPadController.provenance
             let selection = provenance == nil ? nil : self.quickSelectionText
             _ = self.beginRegex(input: input, selection: selection, provenance: provenance)
+        }
+        quickPadController.onTipRequested = { [weak self] cue in
+            _ = self?.beginTip(input: cue)
         }
         quickPadController.onClipboardRequested = { [weak self] query in
             self?.requestClipboardHistory(query: query)
@@ -2454,7 +2602,8 @@ public final class OmniNativeWorkspaceController {
         if isEphemeralToolVisible, keyWindow == nil || keyWindow === ephemeralTool?.panel || keyWindow === recallTool?.panel
             || keyWindow === emojiTool?.panel || keyWindow === stashTool?.panel || keyWindow === ratioTool?.panel
             || keyWindow === mapTool?.panel || keyWindow === charactersTool?.panel || keyWindow === weatherTool?.panel
-            || keyWindow === qrTool?.panel || keyWindow === regexTool?.panel || keyWindow === paperTool?.panel {
+            || keyWindow === qrTool?.panel || keyWindow === regexTool?.panel || keyWindow === paperTool?.panel
+            || keyWindow === tipTool?.panel {
             dismissEphemeralTool(restoreFocus: true)
             return
         }

@@ -110,6 +110,15 @@ public extension ModelProviderPolicy {
                 requiredCapabilities: [.structuredJSONObject],
                 outputShape: .jsonObject
             ),
+            // Tip's volley: guesses, never a lookup. Structured JSON, no fallback.
+            .init(
+                commandID: "tip.volley",
+                primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasFastProfileID],
+                fallbackProfileIDs: [],
+                offlineProfileIDs: [],
+                requiredCapabilities: [.structuredJSONObject],
+                outputShape: .jsonObject
+            ),
             .init(
                 commandID: "express.alternatives",
                 primaryProfileIDs: [ProviderRuntimeCatalog.cerebrasExpressProfileID],
@@ -287,8 +296,9 @@ public enum ProviderRuntimeCatalog {
     /// both Cerebras profiles (eligibility is not part of a qualification
     /// binding, so no evidence moves). Amendment 1.5.0 adds `find.indexed`,
     /// the `/find` in words tier. The ephemeral Recall and Emoji tools add
-    /// `recall.command` and `emoji.suggest`, both cerebras-fast only.
-    public static let routineCommandIDs: Set<String> = ["answer.quick", "translate", "title.slug", "draft.email", "draft.message", "decide.stance", "think.structure", "think.expand", "think.meaning", "find.indexed", "recall.command", "emoji.suggest", "paper.search", "express.alternatives"]
+    /// `recall.command` and `emoji.suggest`, both cerebras-fast only. Tip adds
+    /// `tip.volley`, also cerebras-fast only by default.
+    public static let routineCommandIDs: Set<String> = ["answer.quick", "translate", "title.slug", "draft.email", "draft.message", "decide.stance", "think.structure", "think.expand", "think.meaning", "find.indexed", "recall.command", "emoji.suggest", "paper.search", "express.alternatives", "tip.volley"]
     public static let allModelCommandIDs: Set<String> = routineCommandIDs.union(["map.draw", "regex.write", "tier2.proposal"])
 
     public static let connections: [ModelConnectionProfile] = [

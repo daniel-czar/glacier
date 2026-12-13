@@ -467,6 +467,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
     public var onQRRequested: ((String) -> Void)?
     public var onRegexRequested: ((String) -> Void)?
     public var onPaperRequested: ((String) -> Void)?
+    public var onTipRequested: ((String) -> Void)?
     /// The abbreviation registry (quick-launch §1). Empty, or without a handler, Tab and
     /// the hints keep their ordinary meaning.
     public var quickLaunchTools: [OmniQuickLaunch] = [] { didSet { if isViewLoaded { renderVisibleText() } } }
@@ -1159,7 +1160,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
               OmniWeatherRoute.query(in: editor.string) == nil,
               OmniQRRoute.payload(in: editor.string) == nil,
               OmniRegexRoute.input(in: editor.string) == nil,
-              OmniPaperRoute.query(in: editor.string) == nil else { return }
+              OmniPaperRoute.query(in: editor.string) == nil,
+              OmniTipRoute.cue(in: editor.string) == nil else { return }
         applyingRewrite = true
         defer { applyingRewrite = false }
         for _ in 0..<16 {
@@ -1344,6 +1346,14 @@ public struct OmniPadFooterState: Equatable, Sendable {
             onRegexRequested?(input)
             return true
         }
+        if let cue = OmniTipRoute.cue(in: editor.string) {
+            guard isActionAvailable("tool.tip") else { showTransientNotice(OmniTipRoute.unavailableNotice); return true }
+            guard !localToolRequestSubmitted else { return true }
+            localToolRequestSubmitted = true
+            annotationUI.closeAll()
+            onTipRequested?(cue)
+            return true
+        }
         if let query = OmniCharactersRoute.query(in: editor.string) {
             guard isActionAvailable("tool.characters") else { showTransientNotice("Characters is disabled in Settings."); return true }
             guard !localToolRequestSubmitted else { return true }
@@ -1468,6 +1478,11 @@ public struct OmniPadFooterState: Equatable, Sendable {
         }
         if OmniRegexRoute.input(in: editor.string) != nil,
            before.drop(while: \.isWhitespace).count > OmniRegexRoute.token.count {
+            dismissCompletion()
+            return
+        }
+        if OmniTipRoute.cue(in: editor.string) != nil,
+           before.drop(while: \.isWhitespace).count > OmniTipRoute.token.count {
             dismissCompletion()
             return
         }
@@ -1634,6 +1649,18 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 help: OmniCommandHelp(token: OmniRegexRoute.token, kind: "Tool · opens native panel",
                     body: "Reads ICU patterns or writes one from a description. Checks examples locally.",
                     usage: ["/regex UK postcode", "/regex (opens the sheet)"])
+            ))
+            items.sort { $0.choice.canonicalText < $1.choice.canonicalText }
+        }
+        if OmniTipRoute.token.hasPrefix(prefix), OmniTipRoute.token != prefix,
+           isActionAvailable("tool.tip") {
+            items.append(OmniCompletionItem(
+                choice: OmniReferenceChoice(id: OmniTipRoute.token, canonicalText: OmniTipRoute.token,
+                                            label: "Guesses for a word you are circling"),
+                role: .primary,
+                help: OmniCommandHelp(token: OmniTipRoute.token, kind: "Tool · opens native panel",
+                    body: "A few loose words in; guesses from four sides out. Most are meant to be wrong.",
+                    usage: ["/tip medicine de name magen", "/tip book summary thing back"])
             ))
             items.sort { $0.choice.canonicalText < $1.choice.canonicalText }
         }
@@ -2105,6 +2132,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
             || (typed.hasPrefix("/re") && OmniRegexRoute.token.hasPrefix(typed))
             || OmniPaperRoute.query(in: typed) != nil
             || (typed.hasPrefix("/pa") && OmniPaperRoute.token.hasPrefix(typed))
+            || OmniTipRoute.cue(in: editor.string) != nil
+            || (typed.hasPrefix("/ti") && OmniTipRoute.token.hasPrefix(typed))
             || OmniPronunciationRoute.term(in: typed) != nil
             || (typed.hasPrefix("/pr") && OmniPronunciationRoute.token.hasPrefix(typed))
             || OmniExpressRoute.text(in: typed) != nil
@@ -2136,7 +2165,8 @@ public struct OmniPadFooterState: Equatable, Sendable {
             || OmniWeatherRoute.query(in: editor.string) != nil
             || OmniQRRoute.payload(in: editor.string) != nil
             || OmniRegexRoute.input(in: editor.string) != nil
-            || OmniPaperRoute.query(in: editor.string) != nil {
+            || OmniPaperRoute.query(in: editor.string) != nil
+            || OmniTipRoute.cue(in: editor.string) != nil {
             // Do not paint slash-looking term words as commands or unknowns.
             let text = editor.string
             let styled = NSMutableAttributedString(string: text, attributes: [
@@ -2150,6 +2180,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 : OmniQRRoute.payload(in: text) != nil ? OmniQRRoute.token
                 : OmniRegexRoute.input(in: text) != nil ? OmniRegexRoute.token
                 : OmniPaperRoute.query(in: text) != nil ? OmniPaperRoute.token
+                : OmniTipRoute.cue(in: text) != nil ? OmniTipRoute.token
                 : OmniExpressRoute.text(in: text) != nil ? OmniExpressRoute.token : OmniPronunciationRoute.token
             let tokenRange = (text as NSString).range(of: token)
             styled.addAttributes([
@@ -2218,6 +2249,15 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("Regex · opens native panel"),
                     keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true)
             }
+            if OmniTipRoute.cue(in: editor.string) != nil {
+                // Before Return, say what Return will do: open Tip, or nothing.
+                guard isActionAvailable("tool.tip") else {
+                    return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .attention(OmniTipRoute.unavailableNotice),
+                        keyHints: OmniPadKeyHint.dismissOnly, runEnabled: false, submits: false)
+                }
+                return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("Tip · opens native panel"),
+                    keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true)
+            }
             if OmniMapRoute.query(in: editor.string) != nil, isActionAvailable("tool.map") {
                 return OmniPadFooterState(routeLine: transientMessage.map { .notice($0) } ?? .outcome("Map · opens native panel"),
                     keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true)
@@ -2251,6 +2291,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 || (OmniWeatherRoute.query(in: editor.string) != nil && isActionAvailable("tool.weather"))
                 || (OmniQRRoute.payload(in: editor.string) != nil && isActionAvailable("tool.qr"))
                 || (OmniRegexRoute.input(in: editor.string) != nil && isActionAvailable("tool.regex"))
+                || (OmniTipRoute.cue(in: editor.string) != nil && isActionAvailable("tool.tip"))
                 || (OmniCharactersRoute.query(in: editor.string) != nil && isActionAvailable("tool.characters"))
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniRecallRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniRatioRoute.token })
@@ -2259,6 +2300,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniQRRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniRegexRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniPaperRoute.token })
+                || completionItems.contains(where: { $0.choice.canonicalText == OmniTipRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniCharactersRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniPronunciationRoute.token })
                 || completionItems.contains(where: { $0.choice.canonicalText == OmniExpressRoute.token })
@@ -2337,6 +2379,7 @@ public struct OmniPadFooterState: Equatable, Sendable {
                 : OmniQRRoute.payload(in: editor.string) != nil ? "Open QR"
                 : OmniRegexRoute.input(in: editor.string) != nil ? "Open Regex"
                 : OmniPaperRoute.query(in: editor.string) != nil ? "Open Paper"
+                : OmniTipRoute.cue(in: editor.string) != nil ? "Open Tip"
                 : localFooter != nil ? "Copy calculation and close"
                 : OmniRecallRoute.intent(in: editor.string) != nil ? "Open Recall"
                 : OmniRatioRoute.query(in: editor.string) != nil ? "Open Ratio" : OmniPronunciationRoute.term(in: editor.string) != nil
@@ -2430,6 +2473,12 @@ public struct OmniPadFooterState: Equatable, Sendable {
         if OmniRegexRoute.input(in: intent.rawText) != nil {
             return OmniPadFooterState(
                 routeLine: transientMessage.map { .notice($0) } ?? .outcome("Regex · opens native panel"),
+                keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true
+            )
+        }
+        if OmniTipRoute.cue(in: intent.rawText) != nil {
+            return OmniPadFooterState(
+                routeLine: transientMessage.map { .notice($0) } ?? .outcome("Tip · opens native panel"),
                 keyHints: OmniPadKeyHint.pronunciation, runEnabled: true, submits: true
             )
         }

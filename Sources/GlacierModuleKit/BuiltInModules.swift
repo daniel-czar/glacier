@@ -12,7 +12,7 @@ extension ModuleRegistry {
             "tool.concept-lens": "think.meaning", "command.meaning": "think.meaning",
             "tool.express": "express.alternatives", "tool.map": "map.draw",
             "tool.recall": "recall.command", "tool.emoji": "emoji.suggest", "tool.regex": "regex.write",
-            "tool.paper": "paper.search",
+            "tool.paper": "paper.search", "tool.tip": "tip.volley",
             "command.email": "draft.email", "command.msg": "draft.message", "command.slug": "title.slug",
             "command.stance": "decide.stance", "command.structure": "think.structure", "command.expand": "think.expand"
         ]
@@ -48,6 +48,8 @@ extension ModuleRegistry {
             action("tool.qr", "qr", "QR", .ephemeralTool, typed: ["qr"]),
             action("tool.regex", "regex", "Regex", .ephemeralTool, typed: ["rx"]),
             action("tool.paper", "paper", "Paper", .ephemeralTool, typed: ["pa"], slash: ["/paper"]),
+            // Tip's guesses come from the model; picked terms answer locally inside it.
+            action("tool.tip", "tip", "Tip", .ephemeralTool, typed: ["tt"], network: .remoteAI),
 
             action("clipboard.history", "clipboard", "Clipboard History", .clipboard,
                    typed: ["cl"], key: true),
@@ -100,6 +102,12 @@ extension ModuleRegistry {
             action("command.stash", "stash", "Stash", .durableCommand, slash: ["/stash"]),
             action("command.weather", "weather", "Weather", .durableCommand,
                    slash: ["/weather"]),
+            // Reserves `/tip` for Tip's module, so no contributed module can take
+            // it. The pad opens Tip only through `tool.tip`; no surface reads this
+            // entry's own status. Module-off, offline and AI pause gate it like
+            // `tt`; without a model task, readiness gates it only when no
+            // connection at all is ready.
+            action("command.tip", "tip", "Tip", .durableCommand, slash: ["/tip"], network: .remoteAI),
             action("command.capture", "capture", "Capture", .durableCommand, slash: ["/capture"]),
             action("command.find", "launcher", "Find", .durableCommand,
                    slash: ["/find", "/retrieve"]),

@@ -205,6 +205,8 @@ public final class GlacierSettingsController: NSWindowController {
                     do { try native.preferences.update { $0.skinTone = OmniSkinTone.allCases[index] } } catch { self?.showError(error.localizedDescription) }
                 }]))
             }
+            // Read again each time Settings is shown: picks are written as terms are copied.
+            rows.append(contentsOf: Self.tipRows(environment: composition.workspace).map { self.label($0.text, bold: $0.bold) })
             if let clipboard {
                 rows.append(label("Clipboard history: \(clipboard.itemCount) items · retention \(clipboard.retentionHours) hours"))
                 rows.append(ActionField(String(clipboard.retentionHours), placeholder: "Retention hours") { [weak self] value in self?.connectionTask {
@@ -430,6 +432,15 @@ public final class GlacierSettingsController: NSWindowController {
             if view is NSStackView { view.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -36).isActive = true }
         }
         return scroll
+    }
+    /// Tools & Data → Tip: the picked-term count and what leaves the machine.
+    /// What `refresh()` shows, read again on every call: `show()` refreshes,
+    /// so each opening of Settings counts the picks file anew.
+    nonisolated static func tipRows(environment: GlacierWorkspaceEnvironment) -> [(text: String, bold: Bool)] {
+        tipRows(picks: OmniTip.picksStatus(environment: environment))
+    }
+    nonisolated static func tipRows(picks: String) -> [(text: String, bold: Bool)] {
+        [("Tip", true), ("Picked terms: " + picks, false), (OmniTip.settingsFooter, false)]
     }
     private func label(_ text: String, bold: Bool = false) -> NSTextField {
         let field = NSTextField(wrappingLabelWithString: text); field.font = bold ? .boldSystemFont(ofSize: 14) : .systemFont(ofSize: 12)
