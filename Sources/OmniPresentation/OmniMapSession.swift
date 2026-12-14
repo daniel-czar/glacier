@@ -1,7 +1,7 @@
 import Foundation
 import OmniCore
 
-/// One complete, validated map per invocation. Retry belongs to the model producer.
+/// One complete, validated map per invocation.
 public typealias OmniMapProducer = @Sendable (String, OmniMapForm?) async throws -> OmniMapDocument
 
 @MainActor
@@ -18,9 +18,14 @@ public final class OmniMapSession {
     public var parsed: OmniMapParsedInput { OmniMapInput.parse(input, pinnedForm: selectedForm) }
     public var isEmpty: Bool { input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     public var copyableDocument: OmniMapDocument? { isOpen && outputIsCurrent && phase == .ready ? document : nil }
+    public var canRetry: Bool {
+        guard isOpen, case .failed = phase else { return false }
+        return failedRequestIsRetryable
+    }
     public var isManualMode: Bool { !automaticRequestsEnabled() }
     public var canSubmit: Bool {
-        guard isOpen, isManualMode, !isEmpty, input.count <= 4_096, parsed.refusal == nil else { return false }
+        guard isOpen, !isEmpty, input.count <= 4_096, parsed.refusal == nil else { return false }
+        guard isManualMode else { return canRetry }
         switch phase {
         case .empty, .failed: return true
         case .waiting, .streaming, .ready: return false
@@ -40,6 +45,7 @@ public final class OmniMapSession {
     private var lastAutomaticRequestsEnabled: Bool
     private var task: Task<Void, Never>?
     private var revision: UInt64 = 0
+    private var failedRequestIsRetryable = false
 
     public init(producer: @escaping OmniMapProducer, debounce: Duration = .milliseconds(350),
                 automaticRequestsEnabled: @escaping @MainActor () -> Bool = { true }) {
@@ -123,7 +129,6 @@ public final class OmniMapSession {
         phase = .waiting
         let current = revision
         let pinned = selectedForm
-        onChange?()
         task = Task { [weak self] in
             guard let self else { return }
             do {
@@ -150,6 +155,7 @@ public final class OmniMapSession {
                     reason = "Map could not be drawn after validation: " + validation.errors.joined(separator: "; ")
                 } else if let failure = error as? EphemeralToolFailure {
                     reason = failure.userMessage
+                    self.failedRequestIsRetryable = failure.retryable
                 } else {
                     reason = "Map is unavailable. Edit the question to try again."
                 }
@@ -159,6 +165,7 @@ public final class OmniMapSession {
                 self.onChange?()
             }
         }
+        onChange?()
     }
 
     public func submit() {
@@ -189,6 +196,11 @@ public final class OmniMapSession {
         inputChanged(nextInput, preservingNotice: false, immediate: true)
     }
 
-    private func invalidate() { revision &+= 1; task?.cancel(); task = nil }
+    private func invalidate() {
+        revision &+= 1
+        failedRequestIsRetryable = false
+        task?.cancel()
+        task = nil
+    }
     private func isCurrent(_ candidate: UInt64) -> Bool { isOpen && revision == candidate }
 }

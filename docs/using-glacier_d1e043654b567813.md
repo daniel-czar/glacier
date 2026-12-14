@@ -4,7 +4,7 @@ alias: spin acoustic sun note guide another
 kind: reference
 title: Using Glacier
 created: '2026-11-04'
-updated: '2026-12-13'
+updated: '2026-12-14'
 summary: Practical setup, provider configuration and everyday tool behavior.
 tags: [glacier, macos, user-guide]
 ---
@@ -30,6 +30,19 @@ stay off until you opt in per tool. Search folders, clipboard collection and
 login startup are separate choices. The navigation checkpoint contains no keys
 or copies of your settings. Safe preview keeps OS setup actions unavailable and
 lets you try the local examples.
+
+## Retrying a question
+
+If Quick Question, Translate, Concept Lens, Express or Map shows **↩ Retry**,
+press Return or click the round arrow to send the same text again. Map keeps
+your selected form. A retry makes a new request and may count toward your
+provider usage. You can edit the text instead. When a result is ready,
+Return copies it and closes the panel.
+
+An output limit means the model ran out of room to finish. Reasoning can
+use some of that allowance even for a short question. If the panel says the
+request itself is too large, shorten the input. Timeouts and interrupted
+connections have their own messages.
 
 Settings applies validated edits as made. Add provider credentials explicitly; saving never contacts a provider. Add folders to local search or opt into Home. Choose enabled modules separately from their keyboard bindings. The shortcuts tab records actual chords; physical-key remapping remains external. API tools support manual generation and optional automatic requests.
 

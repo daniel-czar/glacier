@@ -350,15 +350,20 @@ public final class OmniEphemeralViewController: NSViewController, NSTextViewDele
         }
         resultTextView.alphaValue = session.outputIsCurrent || session.phase == .streaming ? 1 : 0.42
         let explicitReplay = session.descriptor.interaction == .explicitReplay
+        let retry = session.canRetry
         let generate = session.isManualMode && session.canSubmit
         copyButton.isEnabled = explicitReplay ? session.canSubmit
-            : generate || session.copyableOutput != nil
+            : retry || generate || session.copyableOutput != nil
         if !explicitReplay {
-            copyButton.symbolName = generate ? "sparkles" : "doc.on.doc"
-            copyButton.setAccessibilityLabel(generate ? "Generate result" : "Copy and close")
-            copyButton.toolTip = generate ? "Generate from the current text" : "Copy and close"
+            copyButton.symbolName = if retry { "arrow.clockwise" } else if generate { "sparkles" } else { "doc.on.doc" }
+            let actionLabel = if retry { "Retry" } else if generate { "Generate result" } else { "Copy and close" }
+            copyButton.setAccessibilityLabel(actionLabel)
+            copyButton.toolTip = if retry { "Retry with the current text" }
+                else if generate { "Generate from the current text" } else { "Copy and close" }
         }
-        if isPronunciation {
+        if retry {
+            keyHintsView.hints = [.init("↩", "Retry"), .init("esc", origin.map { "Back to \($0.tool)" } ?? "Close")]
+        } else if isPronunciation {
             let current = session.outputIsCurrent || session.phase == .streaming
             let hasAudio = current && pronunciation?.attribution != nil
             let playing = current && session.phase == .streaming && pronunciation?.isPlaying == true

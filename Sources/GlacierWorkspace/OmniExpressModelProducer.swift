@@ -51,31 +51,24 @@ public enum OmniExpressModelProducer {
         }
     }
 
-    /// The panel-facing failure for an Express request. Length failures say
-    /// "too long"; provider and driver details never reach the panel.
+    /// Keep provider failures distinct from invalid alternatives.
     static func failure(for error: any Error) -> any Error {
         if error is CancellationError { return CancellationError() }
         if let error = error as? ModelBrokerError {
             if case .cancelled = error { return CancellationError() }
-            let attempts = error.record?.attempts ?? []
-            let failure = attempts.first(where: { $0.outcome == .failed })?.identity?.failure
-                ?? attempts.compactMap { $0.identity?.failure }.first
-            if failure == .contextOrOutputLimit {
-                return EphemeralToolFailure("Express output was too long and was cut off. Edit the text to try again.")
-            }
-            return EphemeralToolFailure("Express could not use the selected provider. Check its connection and profile in Settings.")
+            return EphemeralToolFailure.provider(error, tool: .express)
         }
         switch error as? ExpressResultError {
         case .alternativeTooLong?:
-            return EphemeralToolFailure("Express returned an alternative that is too long. Edit the text to try again.")
+            return EphemeralToolFailure("Express returned an alternative that is too long.", retryable: true)
         case .cueTooLong?:
-            return EphemeralToolFailure("Express returned a cue that is too long. Edit the text to try again.")
+            return EphemeralToolFailure("Express returned a cue that is too long.", retryable: true)
         case .anchorTooLong?:
-            return EphemeralToolFailure("Express returned a meaning anchor that is too long. Edit the text to try again.")
+            return EphemeralToolFailure("Express returned a meaning anchor that is too long.", retryable: true)
         case .invalidOutput?:
-            return EphemeralToolFailure("Express returned no usable alternatives. Edit the text to try again.")
+            return EphemeralToolFailure("Express returned no usable alternatives.", retryable: true)
         case nil:
-            return EphemeralToolFailure("Express is unavailable. Edit the text to try again.")
+            return EphemeralToolFailure("Express is unavailable.", retryable: true)
         }
     }
 

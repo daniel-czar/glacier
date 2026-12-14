@@ -113,7 +113,7 @@ public final class OmniMapViewController: NSViewController, NSTextViewDelegate, 
     private let resultDivider = OmniMapHairline()
     private let footerDivider = OmniMapHairline()
     private let resultFade = OmniPadResultFade()
-    private let statusLabel = NSTextField(wrappingLabelWithString: "")
+    let statusLabel = NSTextField(wrappingLabelWithString: "")
     private var formButton: OmniMapFormButton!
     private var working: OmniPadWorkingIndicator?
     private var formPopover: NSPopover?
@@ -227,16 +227,25 @@ public final class OmniMapViewController: NSViewController, NSTextViewDelegate, 
             routeLabel.attributedStringValue = mark
             routeLabel.toolTip = reason
         } else { routeLabel.toolTip = session.notice }
-        statusLabel.stringValue = session.notice ?? ""
+        statusLabel.stringValue = session.failureReason ?? session.notice ?? ""
+        statusLabel.textColor = session.failureReason == nil ? OmniFrostedStyle.secondaryInk : .systemRed
+        statusLabel.maximumNumberOfLines = 3
+        statusLabel.lineBreakMode = .byTruncatingTail
         statusLabel.isHidden = statusLabel.stringValue.isEmpty
-        let generate = session.canSubmit
-        copyButton.isEnabled = generate || session.copyableDocument != nil
-        copyButton.symbolName = generate ? "sparkles" : "doc.on.doc"
-        copyButton.setAccessibilityLabel(generate ? "Generate map" : "Copy and close")
-        copyButton.toolTip = generate ? "Generate a map from the current text" : "Copy and close"
-        keyHintsView.hints = (generate ? [.init("↩", "Generate")] :
-            session.copyableDocument != nil ? [.init("↩", "Copy and close"), .init("␣", "Larger")] : [])
-            + [.init("esc", "Close")]
+        let retry = session.canRetry
+        let generate = session.isManualMode && session.canSubmit
+        let canCopy = session.copyableDocument != nil
+        copyButton.isEnabled = retry || generate || canCopy
+        copyButton.symbolName = if retry { "arrow.clockwise" } else if generate { "sparkles" } else { "doc.on.doc" }
+        let actionLabel = if retry { "Retry" } else if generate { "Generate map" } else { "Copy and close" }
+        copyButton.setAccessibilityLabel(actionLabel)
+        copyButton.toolTip = if retry { "Retry with the current question and form" }
+            else if generate { "Generate a map from the current text" } else { "Copy and close" }
+        let actionHints: [OmniPadKeyHint] = if retry { [.init("↩", "Retry")] }
+            else if generate { [.init("↩", "Generate")] }
+            else if canCopy { [.init("↩", "Copy and close"), .init("␣", "Larger")] }
+            else { [] }
+        keyHintsView.hints = actionHints + [.init("esc", "Close")]
         if session.phase == .waiting, working == nil {
             let dot = OmniPadWorkingIndicator(frame: .zero)
             view.addSubview(dot)
@@ -305,7 +314,8 @@ public final class OmniMapViewController: NSViewController, NSTextViewDelegate, 
         let summaryWidth = formWidth + routeLabel.attributedStringValue.size().width + (working == nil ? 0 : 24)
         let narrow = width < 540 || summaryWidth + keyHintsView.fittingWidth + 96 > width
         let footerHeight: CGFloat = narrow ? 82 : 54
-        let noticeHeight: CGFloat = statusLabel.isHidden ? 0 : 32
+        let noticeHeight: CGFloat = statusLabel.isHidden ? 0
+            : ceil(statusLabel.sizeThatFits(NSSize(width: contentWidth, height: 66)).height) + 12
         let contentHeight = session.document == nil ? chooser.arrange(width: contentWidth) : drawing.arrange(width: contentWidth)
         let resultHeight = min(contentHeight, max(24, maximumHeight - inputHeight - provenanceHeight - footerHeight - noticeHeight - 30))
         let height = inputHeight + provenanceHeight + resultHeight + 30 + footerHeight + noticeHeight

@@ -56,7 +56,7 @@ struct ChatCompletionsAdapter: Sendable {
             throw ProviderHTTP.classify(status: exchange.statusCode, body: exchange.body, retryAfter: ProviderHTTP.retryAfterSeconds(from: exchange.headers))
         }
         guard exchange.body.count <= request.maximumResponseBytes else {
-            throw ModelDriverFailure(.contextOrOutputLimit, detail: "response exceeds \(request.maximumResponseBytes) bytes")
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .responseTooLarge, detail: "response exceeds \(request.maximumResponseBytes) bytes")
         }
         guard let payload = try? JSONSerialization.jsonObject(with: exchange.body) as? [String: Any] else {
             throw ModelDriverFailure(.invalidResponse, detail: "response is not a JSON object")
@@ -92,6 +92,9 @@ struct ChatCompletionsAdapter: Sendable {
     /// chat-completions payload. `requestedModel` defaults to the selector.
     func completion(from payload: [String: Any], request: ModelDriverRequest, authRoute: ModelAuthRoute, requestedModel: String? = nil) throws -> ModelDriverResponse {
         let resolvedModel = payload["model"] as? String
+        if payload["error"] != nil, ProviderHTTP.isRequestTooLarge(payload) {
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "request exceeds provider limit")
+        }
         guard let choices = payload["choices"] as? [[String: Any]], let first = choices.first else {
             throw ModelDriverFailure(.invalidResponse, detail: "response has no choices", resolvedModel: resolvedModel)
         }
@@ -103,6 +106,9 @@ struct ChatCompletionsAdapter: Sendable {
             reasoningTokens: details?["reasoning_tokens"] as? Int
         )
         let finish = first["finish_reason"] as? String
+        if finish == "length" {
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .generationTruncated, detail: "completion truncated at the output limit", resolvedModel: resolvedModel, usage: usage)
+        }
         guard let message = first["message"] as? [String: Any] else {
             throw ModelDriverFailure(.invalidResponse, detail: "choice has no message", resolvedModel: resolvedModel, usage: usage)
         }
@@ -110,9 +116,6 @@ struct ChatCompletionsAdapter: Sendable {
         // prefix the answer with blank lines once their reasoning is stripped
         // server-side; the presentable text is the trimmed completion.
         let content = ((message["content"] as? String) ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        if finish == "length" {
-            throw ModelDriverFailure(.contextOrOutputLimit, detail: "completion truncated at the output limit", resolvedModel: resolvedModel, usage: usage)
-        }
         if finish == "content_filter" {
             throw ModelDriverFailure(.providerFailure, detail: "provider content filter", resolvedModel: resolvedModel, usage: usage)
         }
@@ -200,8 +203,28 @@ public struct CerebrasHTTPDriver: ModelStreamingProviderDriver {
         defer { exchange.cancel() }
         try Task.checkCancellation()
         guard (200..<300).contains(exchange.statusCode) else {
-            // An SSE error body can echo user content. Status alone is safe.
-            throw ProviderHTTP.classify(status: exchange.statusCode, body: Data(), retryAfter: ProviderHTTP.retryAfterSeconds(from: exchange.headers))
+            // Only inspect bounded input-limit error bodies. They may echo user content.
+            var body = Data()
+            if [400, 404, 422].contains(exchange.statusCode) {
+                do {
+                    for try await chunk in exchange.chunks {
+                        guard chunk.count <= ProviderHTTP.maximumErrorBodyBytes - body.count else {
+                            body.removeAll()
+                            break
+                        }
+                        body.append(chunk)
+                    }
+                } catch {
+                    body.removeAll()
+                }
+            }
+            try Task.checkCancellation()
+            let retryAfter = ProviderHTTP.retryAfterSeconds(from: exchange.headers)
+            if let payload = try? JSONSerialization.jsonObject(with: body) as? [String: Any],
+               ProviderHTTP.isRequestTooLarge(payload) {
+                throw ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "request exceeds provider limit")
+            }
+            throw ProviderHTTP.classify(status: exchange.statusCode, body: Data(), retryAfter: retryAfter)
         }
         return try await CerebrasSSECompletion.consume(exchange.chunks, request: request, onText: onText)
     }
@@ -415,7 +438,7 @@ public struct AnthropicHTTPDriver: ModelProviderDriver {
             throw failure
         }
         guard exchange.body.count <= request.maximumResponseBytes else {
-            throw ModelDriverFailure(.contextOrOutputLimit, detail: "response exceeds \(request.maximumResponseBytes) bytes")
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .responseTooLarge, detail: "response exceeds \(request.maximumResponseBytes) bytes")
         }
         guard let payload = try? JSONSerialization.jsonObject(with: exchange.body) as? [String: Any] else {
             throw ModelDriverFailure(.invalidResponse, detail: "response is not a JSON object")
@@ -423,14 +446,14 @@ public struct AnthropicHTTPDriver: ModelProviderDriver {
         let resolvedModel = payload["model"] as? String
         let usagePayload = payload["usage"] as? [String: Any]
         let usage = ModelUsage(inputTokens: usagePayload?["input_tokens"] as? Int, outputTokens: usagePayload?["output_tokens"] as? Int)
+        let stop = payload["stop_reason"] as? String
+        if stop == "max_tokens" || stop == "model_context_window_exceeded" {
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .generationTruncated, detail: "completion truncated at the generation limit", resolvedModel: resolvedModel, usage: usage)
+        }
         guard let content = payload["content"] as? [[String: Any]] else {
             throw ModelDriverFailure(.invalidResponse, detail: "response has no content", resolvedModel: resolvedModel, usage: usage)
         }
         let text = content.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
-        let stop = payload["stop_reason"] as? String
-        if stop == "max_tokens" {
-            throw ModelDriverFailure(.contextOrOutputLimit, detail: "completion truncated at max_tokens", resolvedModel: resolvedModel, usage: usage)
-        }
         if stop == "refusal" {
             throw ModelDriverFailure(.providerFailure, detail: "provider refusal", resolvedModel: resolvedModel, usage: usage)
         }
@@ -521,20 +544,24 @@ public struct OllamaHTTPDriver: ModelProviderDriver {
             throw ProviderHTTP.classify(status: exchange.statusCode, body: exchange.body, retryAfter: nil)
         }
         guard exchange.body.count <= request.maximumResponseBytes else {
-            throw ModelDriverFailure(.contextOrOutputLimit, detail: "response exceeds \(request.maximumResponseBytes) bytes")
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .responseTooLarge, detail: "response exceeds \(request.maximumResponseBytes) bytes")
         }
-        guard let payload = try? JSONSerialization.jsonObject(with: exchange.body) as? [String: Any],
-              let text = payload["response"] as? String
-        else { throw ModelDriverFailure(.invalidResponse, detail: "malformed local response") }
+        guard let payload = try? JSONSerialization.jsonObject(with: exchange.body) as? [String: Any] else {
+            throw ModelDriverFailure(.invalidResponse, detail: "malformed local response")
+        }
+        let usage = ModelUsage(inputTokens: payload["prompt_eval_count"] as? Int, outputTokens: payload["eval_count"] as? Int)
+        if payload["done_reason"] as? String == "length" {
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .generationTruncated, detail: "local completion truncated", usage: usage)
+        }
+        guard let text = payload["response"] as? String else {
+            throw ModelDriverFailure(.invalidResponse, detail: "malformed local response")
+        }
         guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
             throw ModelDriverFailure(.invalidResponse, detail: "empty local completion")
         }
-        if payload["done_reason"] as? String == "length" {
-            throw ModelDriverFailure(.contextOrOutputLimit, detail: "local completion truncated")
-        }
         return ModelDriverResponse(
             text: text,
-            usage: ModelUsage(inputTokens: payload["prompt_eval_count"] as? Int, outputTokens: payload["eval_count"] as? Int),
+            usage: usage,
             observedAuthRoute: .localService,
             resolvedModel: payload["model"] as? String
         )
@@ -589,7 +616,7 @@ public extension ModelProviderRegistry {
                 qualifications.append(.init(
                     commandID: command.commandID,
                     profileID: profile.id,
-                    qualificationBinding: profile.qualificationBinding,
+                    qualificationBinding: profile.withCommandBudget(command.commandID).qualificationBinding,
                     outputShape: command.outputShape,
                     evidenceReference: "fixture:synthetic-no-quality-claim",
                     recordedAt: now

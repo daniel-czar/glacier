@@ -32,7 +32,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
                 inputPlaceholder: "Type a word or phrase to translate",
                 emptyResultHint: "English translations appear as you type.",
                 routeTitle: "Translate to English",
-                maximumOutputCharacters: 4_000,
+                maximumOutputCharacters: LanguageOutputLimits.translation,
                 abbreviation: "tr"
             )
         case .quickQuestion:
@@ -43,7 +43,7 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
                 inputPlaceholder: "Type a question",
                 emptyResultHint: "An answer appears as you type.",
                 routeTitle: "Quick answer",
-                maximumOutputCharacters: 8_000,
+                maximumOutputCharacters: LanguageOutputLimits.quickQuestion,
                 abbreviation: "qq", abbreviationTitle: "Quick answer"
             )
         case .conceptLens:
@@ -197,11 +197,11 @@ public enum OmniEphemeralToolKind: String, CaseIterable, Hashable, Sendable {
 
     var unavailableMessage: String {
         switch self {
-        case .translation: "Translation is unavailable. Edit the text to try again."
-        case .quickQuestion: "Quick Question is unavailable. Edit the text to try again."
-        case .conceptLens: "Concept Lens is unavailable. Edit the text to try again."
+        case .translation: "Translation is unavailable."
+        case .quickQuestion: "Quick Question is unavailable."
+        case .conceptLens: "Concept Lens is unavailable."
         case .pronunciation: "Pronunciation is unavailable. Press Enter to try again."
-        case .express: "Express is unavailable. Edit the text to try again."
+        case .express: "Express is unavailable."
         case .recall: "Recall is unavailable. Edit the intent to try again."
         case .emoji: "Emoji suggestions are unavailable. Edit the description to try again."
         case .stash: "The stash is unavailable."
@@ -268,17 +268,11 @@ public enum OmniEphemeralTools {
                 throw CancellationError()
             } catch let error as ModelBrokerError {
                 if case .cancelled = error { throw CancellationError() }
-                let attempts = error.record?.attempts ?? []
-                let failure = attempts.first(where: { $0.outcome == .failed })?.identity?.failure
-                    ?? attempts.compactMap { $0.identity?.failure }.first
-                let driver = attempts.first(where: { $0.outcome == .failed })?.identity?.driverID
-                    ?? attempts.first?.identity?.driverID ?? .cerebrasHTTP
-                let message = failure.map { ModelHumanFailure.reason(kind: $0, driverID: driver) }
-                    ?? "model settings need attention"
-                throw EphemeralToolFailure("Provider: \(message). Edit the text to try again.")
+                try Task.checkCancellation()
+                throw EphemeralToolFailure.provider(error, tool: kind)
             } catch {
                 // Remote errors may echo the input. Never expose their raw text.
-                throw EphemeralToolFailure(kind.unavailableMessage)
+                throw EphemeralToolFailure(kind.unavailableMessage, retryable: true)
             }
         }
     }
@@ -334,13 +328,13 @@ public enum OmniEphemeralTools {
                 tokenValues: ["/translate": .langcode(translationOptions.targetLanguageCode)]
             )
             prompt = try LanguagePromptBuilder(translationOptions: translationOptions).prompt(for: .translation, input: input)
-            outputConstraint = .init(shape: .numberedTranslations, maximumCharacters: 4_000)
+            outputConstraint = .init(shape: .numberedTranslations, maximumCharacters: LanguageOutputLimits.translation)
             // The fast, low-reasoning translation profile.
             profileID = ProviderRuntimeCatalog.cerebrasFastLowProfileID
         case .quickQuestion:
             input = ModuleInput(canonicalText: "/qq " + text, rawText: text, payloadText: text)
-            prompt = "Answer in one short paragraph.\n\n" + (try LanguagePromptBuilder().prompt(for: .quickQuestion, input: input))
-            outputConstraint = .plainText(maximumCharacters: 8_000)
+            prompt = "Keep simple answers short. Include the detail needed to answer the question.\n\n" + (try LanguagePromptBuilder().prompt(for: .quickQuestion, input: input))
+            outputConstraint = .plainText(maximumCharacters: LanguageOutputLimits.quickQuestion)
         case .conceptLens:
             input = ModuleInput(canonicalText: "/meaning " + text, rawText: text, payloadText: text)
             prompt = conceptLensPrompt(for: text)

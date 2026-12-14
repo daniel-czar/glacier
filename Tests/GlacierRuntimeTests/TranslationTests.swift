@@ -197,13 +197,13 @@ private func expressFailureMessage(_ error: any Error) -> String? {
     #expect(descriptor.maximumOutputCharacters == OmniExpressProjection.maximumEventCharacters)
 
     #expect(expressFailureMessage(ExpressResultError.alternativeTooLong)
-        == "Express returned an alternative that is too long. Edit the text to try again.")
+        == "Express returned an alternative that is too long.")
     #expect(expressFailureMessage(ExpressResultError.cueTooLong)
-        == "Express returned a cue that is too long. Edit the text to try again.")
+        == "Express returned a cue that is too long.")
     #expect(expressFailureMessage(ExpressResultError.anchorTooLong)
-        == "Express returned a meaning anchor that is too long. Edit the text to try again.")
+        == "Express returned a meaning anchor that is too long.")
     #expect(expressFailureMessage(ExpressResultError.invalidOutput)
-        == "Express returned no usable alternatives. Edit the text to try again.")
+        == "Express returned no usable alternatives.")
     func brokerFailure(_ kind: ModelFailureKind) -> ModelBrokerError {
         .failed(ModelExecutionRecord(runtimePolicyVersion: "6.0.0", commandID: "express.alternatives", runID: "r", offline: false, attempts: [
             .init(providerID: "cerebras/cerebras-fast-low", providerClass: .fastHosted, outcome: .failed, detail: "failed",
@@ -213,8 +213,8 @@ private func expressFailureMessage(_ error: any Error) -> String? {
         ]))
     }
     #expect(expressFailureMessage(brokerFailure(.contextOrOutputLimit))
-        == "Express output was too long and was cut off. Edit the text to try again.")
+        == "The request or response exceeded the model's limit.")
     #expect(expressFailureMessage(brokerFailure(.timeout))
-        == "Express could not use the selected provider. Check its connection and profile in Settings.")
+        == "The request timed out.")
     #expect(OmniExpressModelProducer.failure(for: CancellationError()) is CancellationError)
 }

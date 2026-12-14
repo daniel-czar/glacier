@@ -4,6 +4,15 @@ import OmniCore
 /// Parses the OpenAI-compatible SSE response without retaining raw frames or
 /// provider error bodies. Only answer deltas cross the callback boundary.
 enum CerebrasSSECompletion {
+    private static func wireByteLimit(for request: ModelDriverRequest) -> Int {
+        let responseLimit = request.maximumResponseBytes
+        guard responseLimit == ModelDriverRequest.defaultMaximumResponseBytes else { return responseLimit }
+        // SSE can wrap each token in its own JSON frame. Allow for that framing
+        // up to 8 MiB while retaining the existing cap on answer text.
+        let outputTokens = max(0, min(request.profile.options.maximumOutputTokens ?? 0, 16_384))
+        return max(responseLimit, outputTokens * 512)
+    }
+
     static func consume(
         _ chunks: AsyncThrowingStream<Data, any Error>,
         request: ModelDriverRequest,
@@ -19,17 +28,23 @@ enum CerebrasSSECompletion {
         var finishReason: String?
         var finished = false
         var receivedBytes = 0
+        let wireLimit = wireByteLimit(for: request)
 
         func consumeEvent() async throws {
             defer { dataLines.removeAll(keepingCapacity: true); eventName = nil }
             guard !dataLines.isEmpty else { return }
-            if eventName == "error" { throw ModelDriverFailure(.providerFailure, detail: "provider stream error") }
             let payloadText = dataLines.joined(separator: "\n")
-            if payloadText == "[DONE]" { finished = true; return }
-            guard let payload = try? JSONSerialization.jsonObject(with: Data(payloadText.utf8)) as? [String: Any] else {
+            if payloadText == "[DONE]", eventName != "error" { finished = true; return }
+            let payload = try? JSONSerialization.jsonObject(with: Data(payloadText.utf8)) as? [String: Any]
+            if eventName == "error" || payload?["error"] != nil {
+                if let payload, ProviderHTTP.isRequestTooLarge(payload) {
+                    throw ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "request exceeds provider limit")
+                }
+                throw ModelDriverFailure(.providerFailure, detail: "provider stream error")
+            }
+            guard let payload else {
                 throw ModelDriverFailure(.invalidResponse, detail: "malformed stream event")
             }
-            if payload["error"] != nil { throw ModelDriverFailure(.providerFailure, detail: "provider stream error") }
             if let model = payload["model"] as? String {
                 guard ChatCompletionsAdapter.modelMatches(requested: request.profile.modelSelector, resolved: model) else {
                     throw ModelDriverFailure(.modelMismatch, detail: "stream model differs from requested model")
@@ -51,7 +66,14 @@ enum CerebrasSSECompletion {
             try Task.checkCancellation()
             answer += content
             guard answer.utf8.count <= request.maximumResponseBytes else {
-                throw ModelDriverFailure(.contextOrOutputLimit, detail: "stream output exceeds response limit")
+                throw ModelDriverFailure(.contextOrOutputLimit, cause: .responseTooLarge, detail: "stream output exceeds response limit")
+            }
+            // Report the limit through the broker before a view has to cancel
+            // the stream and lose the failure cause. Count graphemes only when
+            // the byte count cannot prove that the text fits.
+            let characters = request.generation.outputConstraint.maximumCharacters
+            if answer.utf8.count > characters, answer.count > characters {
+                throw ModelDriverFailure(.invalidResponse, cause: .responseTooLarge, detail: "response exceeds character limit")
             }
             await onText(content)
             try Task.checkCancellation()
@@ -76,10 +98,10 @@ enum CerebrasSSECompletion {
         do {
             for try await chunk in chunks {
                 try Task.checkCancellation()
-                receivedBytes += chunk.count
-                guard receivedBytes <= request.maximumResponseBytes else {
-                    throw ModelDriverFailure(.contextOrOutputLimit, detail: "stream exceeds response limit")
+                guard chunk.count <= wireLimit - receivedBytes else {
+                    throw ModelDriverFailure(.contextOrOutputLimit, cause: .responseTooLarge, detail: "stream exceeds response limit")
                 }
+                receivedBytes += chunk.count
                 for byte in chunk {
                     if byte == 0x0A {
                         try await consumeLine()
@@ -90,18 +112,26 @@ enum CerebrasSSECompletion {
                 }
                 if finished { break }
             }
-        } catch let failure as ModelDriverFailure {
-            throw failure
+            // A provider may close immediately after the terminal data line,
+            // without a second blank line. Consume that final frame at EOF.
+            if !finished, !line.isEmpty { try await consumeLine() }
+            if !finished, !dataLines.isEmpty { try await consumeEvent() }
+            try Task.checkCancellation()
         } catch {
-            throw ProviderHTTP.mapTransportError(error)
+            let failure = ProviderHTTP.mapTransportError(error)
+            guard failure.usage == nil, let usage else { throw failure }
+            throw ModelDriverFailure(
+                failure.kind, cause: failure.cause, detail: failure.detail, retryAfterSeconds: failure.retryAfterSeconds,
+                observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel,
+                nativeReference: failure.nativeReference, isolation: failure.isolation, usage: usage
+            )
         }
-        // A provider may close immediately after the terminal data line,
-        // without a second blank line. Consume that final frame at EOF.
-        if !finished, !line.isEmpty { try await consumeLine() }
-        if !finished, !dataLines.isEmpty { try await consumeEvent() }
-        try Task.checkCancellation()
-        guard finished else { throw ModelDriverFailure(.invalidResponse, detail: "stream ended before completion") }
-        if finishReason == "length" { throw ModelDriverFailure(.contextOrOutputLimit, detail: "completion truncated at output limit", usage: usage) }
+        if finishReason == "length" {
+            throw ModelDriverFailure(.contextOrOutputLimit, cause: .generationTruncated, detail: "completion truncated at output limit", usage: usage)
+        }
+        guard finished else {
+            throw ModelDriverFailure(.invalidResponse, detail: "stream ended before completion", usage: usage)
+        }
         if finishReason == "content_filter" { throw ModelDriverFailure(.providerFailure, detail: "provider content filter", usage: usage) }
         guard finishReason == "stop" else { throw ModelDriverFailure(.invalidResponse, detail: "stream has no successful finish reason", usage: usage) }
         let text = answer.trimmingCharacters(in: .whitespacesAndNewlines)

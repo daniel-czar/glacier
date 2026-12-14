@@ -543,8 +543,8 @@ public struct ProductionLanguageModule: CommandModule {
     private func outputConstraint(for workflow: LanguageWorkflow) -> ModelOutputConstraint {
         switch workflow {
         case .email, .message: .plainText(maximumCharacters: 12_000)
-        case .quickQuestion: .plainText(maximumCharacters: 8_000)
-        case .translation: .init(shape: .numberedTranslations, maximumCharacters: 4_000)
+        case .quickQuestion: .plainText(maximumCharacters: LanguageOutputLimits.quickQuestion)
+        case .translation: .init(shape: .numberedTranslations, maximumCharacters: LanguageOutputLimits.translation)
         case .slug: .init(shape: .urlSlug, maximumCharacters: 400)
         case .stance: .init(shape: .stanceConsiderationsV2, maximumCharacters: 8_000)
         case .structure, .expand, .meaning: .plainText(maximumCharacters: 12_000)
@@ -685,4 +685,11 @@ public actor LanguageExecutionHandle: RunExecutionHandle {
             return .failed(summary: initialRecord == nil ? "Model generation failed." : DraftFidelityReview.reviewFailure)
         }
     }
+}
+
+/// Text safety guards shared by the panel and command paths. Translation can
+/// expand a 4,096-character input into up to four numbered alternatives.
+public enum LanguageOutputLimits {
+    public static let quickQuestion = 16_384
+    public static let translation = 24_576
 }

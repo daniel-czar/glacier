@@ -122,7 +122,10 @@ public struct ModelProviderRegistry: Sendable {
     }
 
     public func qualifiedCommandIDs(for profile: ModelProfile) -> Set<String> {
-        Set(qualifications.filter { qualificationMatches($0, profile: profile) }.map(\.commandID))
+        Set(qualifications.filter { evidence in
+            qualificationMatches(evidence, profile: profile)
+                || qualificationMatches(evidence, profile: profile.withCommandBudget(evidence.commandID))
+        }.map(\.commandID))
     }
 
     private func qualificationMatches(_ qualification: ModelQualification, profile: ModelProfile) -> Bool {
