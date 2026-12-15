@@ -34,6 +34,9 @@
   <link rel="stylesheet" href="/stories.css">
   <link rel="stylesheet" href="/combined.css">
 <link rel="stylesheet" href="/gallery.css">
+<link rel="preload" href="/assets/InterVariable.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="/navigation.css">
+<script src="/navigation.js" defer></script>
 </head>
 <body id="top" data-version="combined" class="g-surface g-home">
 <a class="skip" href="#main">Skip to Glacier</a>
@@ -51,16 +54,18 @@
 <div id="tip" class="feature-hero"><span id="collect"></span>
 <section class="hero" aria-label="Glacier for Mac">
   <header class="mast g-mast"><a href="/" class="brand"><img width="58" height="58" alt="" src="/assets/glacier.webp">Glacier <small>for Mac</small></a>
-<nav aria-label="Main"><a href="/gallery" >Explore</a><a class="skip-small" href="#spotlights">Workflows</a><a href="/guide" >Get started</a><a class="git" href="https://github.com/daniel-czar/glacier" aria-label="Glacier on GitHub" target="_blank" rel="noopener"><svg class="gh-mark" aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><span class="gh-label">GitHub</span><svg aria-hidden="true" class="icon"><use href="#out"/></svg></a></nav></header>
+<nav aria-label="Main"><div class="page-links"><a class="nav-page" href="/" aria-current="page">Overview<span class="nav-indicator" aria-hidden="true"></span></a>
+<a class="nav-page" href="/gallery"><svg class="nav-grid" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><rect x="1.65" y="1.65" width="6.95" height="6.95" rx="1.65"/><rect x="11.4" y="1.65" width="6.95" height="6.95" rx="1.65"/><rect x="1.65" y="11.4" width="6.95" height="6.95" rx="1.65"/><rect x="11.4" y="11.4" width="6.95" height="6.95" rx="1.65"/></svg>Explore</a>
+<a class="nav-page" href="/guide">Get started</a></div><a class="git" href="https://github.com/daniel-czar/glacier" aria-label="Glacier on GitHub" target="_blank" rel="noopener"><svg class="gh-mark" aria-hidden="true" fill="currentColor" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656"/></svg><span class="gh-label">GitHub</span><svg aria-hidden="true" class="icon"><use href="#out"/></svg></a></nav></header>
   <div class="herogrid">
     <div class="intro">
       <div class="reel-native">
 <h1 id="headline"><span class="reel-title"><span>You know the thing.</span><span>Just not the <em>word.<svg aria-hidden="true" viewBox="0 0 154 15" fill="none"><path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" d="M3 11Q60 0 150 7" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></em></span></span><span class="reel-title"><span>See how the</span><span>pieces <em>connect.<svg aria-hidden="true" viewBox="0 0 154 15" fill="none"><path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" d="M3 11Q60 0 150 7" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></em></span></span><span class="reel-title"><span>Copy three things.</span><span>Paste <em>once.<svg aria-hidden="true" viewBox="0 0 154 15" fill="none"><path pathLength="1" stroke-dasharray="1" stroke-dashoffset="1" d="M3 11Q60 0 150 7" stroke="currentColor" stroke-width="4" stroke-linecap="round"/></svg></em></span></span></h1><p>Glacier is a Mac command bar for everything that happens <span style="white-space:nowrap">mid-thought</span>.</p></div>
       <div class="actions">
         <a class="solid" href="#demo" id="watch"><svg class="icon"><use href="#play"/></svg>Watch Glacier in 30s</a>
-        <a class="plain" href="/gallery">Explore Glacier <svg class="icon"><use href="#next"/></svg></a>
+        <a class="plain" href="/gallery">Browse all 47 examples <svg class="icon" aria-hidden="true"><use href="#next"/></svg></a>
       </div>
-      <div class="intro-meta">Free and open source <span>·</span> <a href="/guide">Get started <svg class="icon"><use href="#next"/></svg></a></div>
+      <div class="intro-meta">Free and open source <span>·</span> <a class="workflow-jump" href="#spotlights">See workflows <svg class="jump-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" aria-hidden="true"><path d="M10 3v14m-6-6 6 6 6-6"/></svg></a></div>
     </div>
     <div class="hero-player" id="reel" role="group" aria-label="Tip, Map and Collect">
       <div class="scene-rail"><button type="button" class="scene-skip back" aria-label="Previous feature" aria-controls="reel-scene"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15.5 5 8.5 12l7 7"/></svg></button><div id="reel-scene" role="img" aria-label="Tip finds “Mandela effect” mid-reply in Messages. Map explains a feedback loop while you read. Collect combines three selections in Notes."><div class="reel-art" aria-hidden="true"><div class="reel-act" id="words"></div><div class="reel-act" id="drawing"></div><div class="reel-act" id="clippings"></div></div></div><button type="button" class="scene-skip forward" aria-label="Next feature" aria-controls="reel-scene"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M15.5 5 8.5 12l7 7"/></svg></button></div>
@@ -81,7 +86,7 @@
     <div id="glacier-film"></div>
   </div>
 </section>
-<section id="spotlights" aria-labelledby="spot-h" class="section">
+<section tabindex="-1" id="spotlights" aria-labelledby="spot-h" class="section">
   <span class="workflow-link" id="tip-map"></span><span class="workflow-link" id="paper-qr"></span><span class="workflow-link" id="find-file"></span>
 <div class="wrap spotgrid">
     <div class="spotwords">

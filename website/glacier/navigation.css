@@ -1,0 +1,255 @@
+/* Page navigation */
+#tip .mast.g-mast,
+.g-surface .mast.g-mast {
+  padding-block: 25px 22px;
+}
+.g-surface .g-mast nav,
+.page-links {
+  gap: clamp(23px, 2.4vw, 40px);
+}
+.page-links {
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+.g-mast .nav-page {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.43em;
+  min-height: 42px;
+  white-space: nowrap;
+  position: relative;
+  border-radius: 4px;
+}
+.g-mast .nav-grid {
+  width: 1.04em;
+  height: 1.04em;
+  flex: none;
+}
+.g-mast nav a[aria-current]::after {
+  display: none;
+}
+.g-mast nav a[aria-current] {
+  color: #0065ad;
+}
+.nav-indicator {
+  display: block;
+  position: absolute;
+  bottom: 2px;
+  inset-inline: 0;
+  height: 2.5px;
+  background: #0974bf;
+  border-radius: 4px;
+  transform-origin: left center;
+  pointer-events: none;
+}
+.g-mast nav a:hover {
+  color: #0065ad;
+}
+.g-mast .nav-page:focus-visible {
+  outline-offset: 3px;
+}
+.g-mast nav .git {
+  white-space: nowrap;
+}
+#tip .intro .actions {
+  column-gap: clamp(14px, 1.65vw, 27px);
+  row-gap: 2px;
+}
+.g-home .plain:hover .icon {
+  transform: translateX(3px);
+}
+/* In-page links always point down. */
+.g-home a.workflow-jump {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.32em;
+  font-weight: 595;
+  color: #135b8f;
+  white-space: nowrap;
+  letter-spacing: -0.016em;
+  min-height: 36px;
+  margin-block: -7px;
+}
+.g-home a.workflow-jump:hover {
+  color: #005a98;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+}
+.g-home .workflow-jump .jump-arrow {
+  width: 1em;
+  height: 1em;
+  transition: transform 0.19s;
+}
+.g-home .workflow-jump:hover .jump-arrow {
+  transform: translateY(2px);
+}
+#glacier-film .gf-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) max-content max-content;
+  align-items: baseline;
+  column-gap: clamp(16px, 2.35vw, 32px);
+  row-gap: 10px;
+}
+#glacier-film .gf-meta > div {
+  max-width: 62ch;
+}
+#glacier-film .gf-meta:has(details[open]) {
+  grid-template-columns: 1fr max-content;
+}
+#glacier-film .gf-meta:has(details[open]) > div {
+  grid-column: 1/-1;
+}
+#glacier-film .gf-meta a.workflow-jump {
+  justify-self: end;
+}
+#glacier-film .gf-meta .jump-arrow {
+  width: 1em;
+  height: 1em;
+}
+#spotlights {
+  scroll-margin-top: -10px;
+}
+#spotlights:focus {
+  outline: 0;
+}
+@media (min-width: 781px) and (max-width: 1140px) {
+  #tip .intro .actions {
+    font-size: clamp(13px, 1.28vw, 15px);
+    column-gap: 1.2vw;
+  }
+  #tip .intro .actions .solid {
+    padding-inline: 1.08em;
+  }
+}
+@media (min-width: 781px) and (max-width: 945px) {
+  #tip .intro .actions {
+    align-items: flex-start;
+    flex-direction: column;
+    row-gap: 2px;
+  }
+  #tip .intro-meta {
+    margin-top: 0.7em;
+  }
+}
+@media (max-width: 900px) {
+  #glacier-film .gf-meta {
+    grid-template-columns: 1fr max-content;
+  }
+  #glacier-film .gf-meta > div {
+    grid-column: 1/-1;
+    max-width: none;
+  }
+}
+@media (max-width: 800px) {
+  #tip .mast.g-mast,
+  .g-surface .mast.g-mast {
+    padding-block: 15px 14px;
+  }
+  .g-surface .g-mast nav,
+  .page-links {
+    gap: clamp(16px, 3vw, 24px);
+  }
+  .g-mast .nav-page {
+    min-height: 40px;
+  }
+}
+@media (max-width: 600px) {
+  #tip .mast.g-mast,
+  .g-surface .mast.g-mast {
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: auto auto;
+    gap: 6px;
+    padding: 12px 0 0;
+  }
+  .g-surface .g-mast .brand {
+    grid-column: 1;
+    grid-row: 1;
+    width: max-content;
+    font-size: 23px;
+  }
+  .g-surface .g-mast .brand img {
+    width: 39px;
+    height: 39px;
+  }
+  .g-surface .g-mast .brand small {
+    display: inline;
+  }
+  .g-surface .g-mast nav {
+    display: contents;
+  }
+  .g-surface .g-mast .git {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 36px;
+    width: auto;
+    padding-inline: 12px;
+    gap: 6px;
+    font-size: 13px;
+  }
+  .g-mast .git .gh-label,
+  .g-mast .git .icon {
+    display: block;
+  }
+  .g-mast .gh-mark {
+    width: 15px;
+    height: 15px;
+  }
+  .page-links {
+    grid-column: 1/-1;
+    grid-row: 2;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: clamp(13px, 3.8vw, 16px);
+    border-bottom: 1px solid #12497123;
+  }
+  .g-mast .nav-page {
+    min-height: 43px;
+    letter-spacing: -0.018em;
+  }
+  .nav-indicator {
+    bottom: -1px;
+  }
+  #tip .herogrid {
+    padding-top: clamp(22px, 6.8vw, 32px);
+  }
+  #tip .intro .actions {
+    column-gap: 13px;
+    font-size: clamp(12.5px, 3.38vw, 15px);
+  }
+  #tip .intro .actions .solid {
+    padding-inline: 1em;
+  }
+  #tip .intro .intro-meta {
+    margin-block: 8px 0;
+  }
+  #tip .intro .plain {
+    gap: 0.29em;
+  }
+  .g-home .intro-meta .workflow-jump {
+    margin-block: -6px;
+  }
+}
+@media (max-width: 359px) {
+  #tip .intro .actions {
+    flex-direction: column;
+    align-items: center;
+    font-size: 14px;
+    gap: 1px;
+  }
+  #tip .intro .actions .solid {
+    padding: 0.91em 1.5em;
+  }
+  #tip .intro .intro-meta {
+    margin-top: 8px;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .g-home .workflow-jump:hover .jump-arrow,
+  .g-home .plain:hover .icon {
+    transform: none;
+  }
+}

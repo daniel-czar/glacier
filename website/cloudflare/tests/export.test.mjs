@@ -49,7 +49,20 @@ test('public export contains the three canonical pages, public assets and unchan
       assert.match(html, /class="gh-mark"/, name);
       assert.ok(html.includes('aria-label="Glacier on GitHub"'), name);
       assert.ok(html.includes('href="' + repository + '"'), name);
+      const nav = html.match(/<nav aria-label="Main">([\s\S]*?)<\/nav>/)?.[1];
+      assert.ok(nav, name + ' missing primary navigation');
+      const tabs = [...nav.matchAll(/<a class="nav-page" href="([^"]+)"([^>]*)>/g)];
+      assert.deepEqual(tabs.map(match => match[1]), Object.keys(pages));
+      assert.deepEqual(tabs.filter(match => match[2].includes('aria-current="page"')).map(match => match[1]), [route]);
+      assert.match(nav, /class="nav-grid"/);
+      assert.match(nav, /class="nav-indicator"/);
+      assert.ok(html.includes('href="/navigation.css"') && html.includes('src="/navigation.js"'));
     }
+    const home = await read('index.html');
+    assert.match(home, /href="\/gallery">Browse all 47 examples/);
+    assert.match(home, /id="spotlights"/);
+    assert.match(home, /href="#spotlights">See workflows/);
+    assert.match(await read('quick-look.js'), /href="#spotlights">More workflows/);
     assert.equal(shareImages.size, 1, 'All social metadata must use the same share image version');
     const guide = await read('guide.html');
     assert.ok(guide.includes('href="' + repository + '/archive/refs/heads/main.zip"'));

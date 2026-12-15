@@ -154,6 +154,7 @@
         <summary>Transcript ${svg('<path d="m5 9 7 7 7-7"/>')}</summary>
         <ol>${beats.map(([seconds, , text]) => '<li><time>' + clock(seconds) + '</time><span>' + text + '</span></li>').join('')}</ol>
       </details>
+      <a class="workflow-jump" href="#spotlights">More workflows <svg class="jump-arrow" width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="1.9" aria-hidden="true"><path d="M10 3v14m-6-6 6 6 6-6"/></svg></a>
     </div>`;
 
   const el = (sel) => film.querySelector(sel);
@@ -269,6 +270,9 @@
     render();
     controls();
   }
+  el('.workflow-jump').addEventListener('click', () => {
+    if (playing) stop();
+  });
   toggle.addEventListener('click', togglePlay);
   scene.addEventListener('click', togglePlay);
   range.addEventListener('input', () => seek(Number(range.value)));

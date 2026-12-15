@@ -9,6 +9,7 @@ const domain = 'glacierformac.com';
 const pages = { 'index.html': '/', 'gallery.html': '/gallery', 'guide.html': '/guide' };
 const siteFiles = [
   ...Object.keys(pages),
+  'navigation.css', 'navigation.js',
   'site.css', 'film.css', 'quick-look.css', 'spotlights.css', 'tools.css',
   'tip.css', 'stories.css', 'combined.css', 'gallery.css',
   'g-runtime.js', 'reel-icons.js', 'collect-act.js', 'combined-scenes.js',
