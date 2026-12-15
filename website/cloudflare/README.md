@@ -14,7 +14,7 @@ tags: [glacier, website, cloudflare]
 The [live site](https://glacierformac.com/) has used Workers Static Assets on the
 existing Cloudflare account since 6 November 2026. HTTP redirects to HTTPS. This
 folder builds the three-page website for local review and deployment. The source
-repository is public under GPL-3.0-only. A signed Mac app download is pending.
+repository is public under GPL-3.0-only.
 
 ## Local source workflow
 

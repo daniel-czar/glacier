@@ -28,7 +28,7 @@ Open Glacier over the article. Type <kbd>mp</kbd> and press <kbd>Tab</kbd>. Ente
 *This illustration shows one possible result. Map uses [your chosen model](#privacy-and-defaults). You can also [start with a local calculation](#try-it-locally) without an API key.*
 
 > **Early preview** · Free and open source · Apple Silicon · macOS 14.4+<br>
-> [Build Glacier from source](#try-it-locally). A signed, notarized download is in preparation.
+> [Build Glacier from source](#try-it-locally).
 
 ## One thing leads to another
 
