@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = []
+# dependencies = ["uv==0.11.26"]
 # ///
 """Stage a relocatable app-owned Python/runtime; never use Homebrew or a source venv.
 
@@ -24,6 +24,8 @@ import tempfile
 from pathlib import Path
 from typing import Sequence, cast
 
+# The script's uv version selects the standalone build covered by the notices
+# below. Different uv releases can map the same Python patch to a newer build.
 PYTHON_VERSION = "3.12.13"
 PYTHON_BUILD = "20260623"
 PYTHON_METADATA_SHA256 = (

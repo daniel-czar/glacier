@@ -4,7 +4,7 @@ alias: marine shadow feel push captain fee
 kind: runbook
 title: Glacier release preparation
 created: '2026-11-04'
-updated: '2026-11-05'
+updated: '2026-12-15'
 summary: Local candidate packaging and remaining steps for a signed public Glacier download.
 tags:
 - glacier
@@ -22,6 +22,12 @@ is ad hoc, and the artifact is not notarized. Do not put a local archive behind
 the website's Download action.
 
 ## Build and archive the local candidate
+
+Run the packaging script through `uv run` as shown below. The helper build
+script pins its own copy of uv to 0.11.26 because that version selects
+the Python 3.12.13 standalone build dated 20260623. The packaged notices
+correspond to that exact build. Keep the build check in place when updating
+the runtime or its notices. Your system uv can stay at its current version.
 
 Use a clean committed checkout. The packager verifies that source state remains
 unchanged during the build, retains the previous `dist/Glacier.app` and receipt,
