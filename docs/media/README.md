@@ -4,7 +4,7 @@ alias: fresh win twice physical describe hub
 kind: reference
 title: Glacier demo media
 created: '2026-11-04'
-updated: '2026-11-05'
+updated: '2026-12-15'
 summary: Provenance and reproduction details for the public README media.
 tags: [glacier, documentation, media]
 ---
@@ -19,6 +19,8 @@ or new personal-data recordings were made for the README.
 | --- | --- |
 | `glacier-icon.webp` | Lossless derivative of `Assets/GlacierAppIcon.png`: the approved centered geometric Glacier icon. The app, onboarding resource and website use this same artwork. |
 | `onboarding.png` | Actual native welcome capture with the centered geometric Glacier icon, also used by the website as `onboarding-welcome.png`. |
+| `map-in-context.gif` | 12.4-second illustration of Map over a fictional article. The reader, sample loop, keyboard prompts and Quick Look were rendered from the website scene at 15 fps. |
+| `map-in-context.png` | Still of the Quick Look moment for people who prefer reduced motion. |
 | `mail-express.mp4` | Finished 30.83-second website recording, unchanged from `omni-mail-express.mp4`. Includes captions, edited pacing and the existing personal-address mask. |
 | `mail-express.gif` | 960-pixel-wide, 10 fps conversion of that complete recording. Approximately 2.1 MiB, with a 128-colour palette. |
 
@@ -60,7 +62,7 @@ uv run --no-project --with pillow==13.0.0 python -c 'from PIL import Image; Imag
 The export was verified through macOS 26.6.2's system icon renderer. The native
 PNG remains inspectable on older macOS; an older-OS runtime check was not run.
 
-## Reproduce the GIF
+## Reproduce the earlier Mail GIF
 
 With FFmpeg installed, run from the repository root. Use a new output path if
 comparing encodings; FFmpeg will ask before replacing an existing file.

@@ -1,102 +1,64 @@
-<div align="center">
+<p align="center">
+  <img src="docs/media/glacier-icon.webp" width="82" height="82" alt="">
+</p>
+<h1 align="center">Glacier</h1>
+<p align="center">
+  <strong>For everything that happens mid-thought.</strong><br>
+  A command bar for Mac that opens right where you’re working.
+</p>
+<p align="center">
+  <a href="https://glacierformac.com/">Website</a> ·
+  <a href="#try-it-locally">Build from source</a> ·
+  <a href="#things-to-try">Try a command</a> ·
+  <a href="#privacy-and-defaults">Privacy</a> ·
+  <a href="CONTRIBUTING.md">Contribute</a>
+</p>
 
-<img src="docs/media/glacier-icon.webp" width="96" height="96" alt="Glacier's blue ice-crevasse icon">
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/media/map-in-context.png">
+    <img src="docs/media/map-in-context.gif" width="980" alt="Illustration of Glacier over an article. Map draws the sea ice feedback loop, Space enlarges it, and Escape returns to the same paragraph.">
+  </picture>
+</p>
 
-# Glacier
+You’re halfway through an article on sea ice. You can picture warmer water melting the ice. **How does losing ice lead to more warming?**
 
-**Your Mac toolkit. One shortcut away.**<br>
-Quietly capable.
+Open Glacier over the article. Type <kbd>mp</kbd> and press <kbd>Tab</kbd>. Enter `ice–albedo feedback as loop` and press <kbd>Return</kbd>. Once Map draws the loop, press <kbd>Space</kbd> for a closer look and <kbd>Esc</kbd> twice to return to the same paragraph.
 
-Native macOS · Useful even without AI · Bring your own API keys
+*This illustration shows one possible result. Map uses [your chosen model](#privacy-and-defaults). You can also [start with a local calculation](#try-it-locally) without an API key.*
 
-[![Synthetic checks](https://img.shields.io/github/actions/workflow/status/daniel-czar/glacier/synthetic.yml?branch=main&label=synthetic%20checks&style=flat-square)](.github/workflows/synthetic.yml)
-[![License: GPL-3.0-only](https://img.shields.io/badge/license-GPL--3.0--only-3b6ea5?style=flat-square)](LICENSE)
-[![macOS 14.4+](https://img.shields.io/badge/macOS-14.4%2B-3b6ea5?style=flat-square)](Package.swift)
-[![Swift 6](https://img.shields.io/badge/Swift-6-3b6ea5?style=flat-square)](Package.swift)
+> **Early preview** · Free and open source · Apple Silicon · macOS 14.4+<br>
+> [Build Glacier from source](#try-it-locally). A signed, notarized download is in preparation.
 
-[Website](https://glacierformac.com/) · [Try it locally](#try-it-locally) · [Things to try](#things-to-try) · [Privacy and defaults](#privacy-and-defaults) · [Find your way](#find-your-way)
+## One thing leads to another
 
-</div>
+**You know the thing. Just not the word.** You’re halfway through a reply. What’s it called when everyone remembers the same thing wrong? Type `tt`, press Tab and give Tip those clues. Press <kbd>⌘</kbd> <kbd>Return</kbd> to ask your model. If “Mandela effect” rings a bell, select it and press Return. Paste it into your reply.
 
-Glacier brings app launching, file search, writing, visual thinking and
-everyday utilities into one keyboard-first Mac app. Open it, type a command
-or bring in selected text, and take the result back to what you were doing.
+**Three selections, one paste.** The event is in Safari, the time is in Calendar and the meeting spot is in Messages. Use **Collect** on each selection. In Notes, **Paste All** puts them on separate lines, in order. Set both shortcuts in **Settings → Shortcuts** and allow Accessibility access. Clipboard history can stay off.
 
-> [!NOTE]
-> **Early preview.** Glacier builds from source today, and a signed,
-> notarized download is in preparation. The current packaged target is
-> **Apple Silicon on macOS 14.4 or later**.
+**A paper your reading group can scan.** Type `pa` and press Tab. Search for `Cleveland McGill 1984 graphical perception`, choose the paper, then press Tab until **DOI** is selected. Return copies the link. Open `qr` with Tab, paste the link and copy the QR code into your handout. The lookup goes online. The code is made on your Mac.
 
-## From an email to the right words
+**“Could you take a quick look?”** You can review the proposal today, but the edits and client email belong with the sender. With Accessibility and a model set up, bring the selected message in from Mail and run `/stance`. Highlight the option to review only, then press <kbd>⌥</kbd> <kbd>Return</kbd> for **Edit first**. Add *Got a slot this afternoon. Notes by COB.* Press Return to draft. You review, paste and send the reply.
 
-Bring a message into the command pad, ask for a reply, then use Express to
-explore another way to say it.
-
-![A captioned demo: select a message in Mail, draft a reply, explore alternative wording in Express, and paste the chosen wording back into Mail.](docs/media/mail-express.gif)
-
-The [31-second MP4](docs/media/mail-express.mp4) has playback controls and
-sharper text. The recording predates the rename from Omni, so that name still
-appears in places, and the personal email address is masked
-([media notes](docs/media/README.md)). Drafting and Express need a configured
-model provider.
-
-## A small tool for the task in front of you
-
-| When you want to… | Reach for… |
-| :-- | :-- |
-| Open an app or find a file | Launch's keyed app palette, or the launcher and local search over folders you choose |
-| Draft a reply, translate a passage or find better wording | Email, Message, Translate and Express |
-| Turn an idea into something you can see | Map's seven diagram forms and Concept Lens; copy image and text together |
-| Find the word on the tip of your tongue | Tip: a few loose words in, guesses from four sides out |
-| Work out dimensions, dates or a quick calculation | Ratio, Span and Calculator, on your Mac |
-| Make a QR code or find a symbol | QR, Characters and Emoji, without an AI key |
-| Find a paper and copy its citation | Paper searches OpenAlex and Crossref and copies a citation, DOI or BibTeX |
-| Keep useful text within reach | Optional clipboard history, Collect and stash |
-
-What each kind of tool connects to:
-
-| Tools | Connection |
-| :-- | :-- |
-| Local tools: Launch, search, Ratio, Span, Calculator, QR, Characters, Emoji | None. No account and no AI connection |
-| Writing and thinking tools: Email, Message, Translate, Express, Map, Concept Lens, Tip | **Your chosen provider and model**: Cerebras, OpenRouter, OpenAI, Anthropic or Ollama |
-| Paper, Weather, pronunciation | Their own services |
-
-Provider API charges are billed by the provider, separately from any ChatGPT
-or Claude subscription.
+[Watch an earlier Mail and Express recording](docs/media/mail-express.mp4) · 31 seconds · The recording uses Glacier’s former name, Omni. [Media notes](docs/media/README.md)
 
 ## Try it locally
 
-You need **macOS 14.4+, a Swift 6 toolchain and
-[uv](https://docs.astral.sh/uv/getting-started/installation/)**. Clone the
-repository, then build and open the local development app:
+You’ll need **Apple Silicon**, **macOS 14.4 or later**, a **Swift 6** toolchain and [uv](https://docs.astral.sh/uv/getting-started/installation/).
 
 ```sh
 git clone https://github.com/daniel-czar/glacier.git
 cd glacier
-
-# Build a local development app, including its pronunciation helper.
 uv run --no-project Scripts/package_glacier.py --debug
-
-# Launch the app you just built.
 open dist/Glacier.app
 ```
 
-- **First build.** The pronunciation helper's first build downloads a pinned
-  Python runtime and locked dependencies and bundles them into the app, so
-  the app ships with its own Python.
-- **Development signing.** The package is ad hoc signed for development. The
-  packaging command leaves Applications and login startup untouched.
-- **Source ZIP.** You can also
-  [download the source ZIP](https://github.com/daniel-czar/glacier/archive/refs/heads/main.zip),
-  which holds source code to build from. Extract it and follow the
-  [source-archive setup](docs/glacier-release-preparation_88189953575222a9.md#building-a-history-free-source-snapshot)
-  before packaging: the packager records build provenance from a local Git
-  commit.
+Choose **Try Glacier first**, then **Open Glacier**. Type `/calc 18 * 24` and press Return. You’ll get **432** without an account, API key or network request.
 
-### Look around without shortcuts or clipboard collection
+The first build downloads a pinned Python runtime and locked dependencies for the pronunciation helper. The script bundles them into an ad hoc signed development app in `dist/`. It leaves Applications and login startup alone.
 
-The isolated preview runs the UI with global shortcuts and clipboard
-collection disabled:
+<details>
+<summary>Preview the interface without global shortcuts or clipboard collection</summary>
 
 ```sh
 swift build --product glacier --disable-index-store -j 4
@@ -104,134 +66,107 @@ glacier_preview_root="$(mktemp -d)/Glacier"
 .build/debug/glacier --preview --support-root "$glacier_preview_root"
 ```
 
-The source-only preview runs without the packaged pronunciation runtime. For
-optimized builds, archives and the remaining public-download checks, see
-[release preparation](docs/glacier-release-preparation_88189953575222a9.md).
+The isolated preview runs without the packaged pronunciation runtime. Use the regular app to try Collect and other global shortcuts.
+
+</details>
+
+<details>
+<summary>Building from a source ZIP</summary>
+
+[Download the source ZIP](https://github.com/daniel-czar/glacier/archive/refs/heads/main.zip), extract it and follow the [source archive instructions](docs/glacier-release-preparation_88189953575222a9.md#building-a-history-free-source-snapshot) before packaging. The packager records the local Git commit as build provenance.
+
+</details>
 
 ## Things to try
 
-Type `/` to browse commands. Start with the local tools, then add a provider
-when you want the writing and thinking tools.
+Type `/` to browse commands. Choose an opening shortcut in **Getting started** or **Settings → Shortcuts**.
 
-| In the command pad | What happens | Connection |
-| :-- | :-- | :-- |
-| `/calc 18 * 24` | Calculate a result | Local |
-| `/span 5 months after 19 october 2026` | Return **19 Mar 2027** | Local |
-| `/ratio` | Open the proportions and dimensions tool | Local |
-| `/qr https://example.com` | Make a QR code to copy or export | Local |
-| `/char U+2191` | Browse characters and copy a symbol | Local |
-| `/paper Cleveland McGill 1984 graphical perception` | Find a registry record and copy its citation | OpenAlex and Crossref |
-| `/map compare walking, cycling and taking the train` | Generate a visual comparison | Your model provider |
-| `/express Could we move our meeting to Thursday?` | Explore alternative wording | Your model provider |
-| `/tip book summary thing back` | Guesses for a word you are circling; copied terms stay on your Mac | Your model provider |
+| Try this | What you get | Uses |
+| --- | --- | --- |
+| `/ratio` then `16:9 at 1200 wide` | 1200 × 675 pixels | Your Mac |
+| `/span 5 months after 19 october 2026` | 19 March 2027 | Your Mac |
+| `/char U+2191` | The up arrow ↑, ready to copy | Your Mac |
+| `/qr https://example.com` | A QR code you can copy or export | Your Mac |
+| `/paper Cleveland McGill 1984 graphical perception` | A citation, DOI or BibTeX entry | Crossref or OpenAlex |
+| `/tip book summary thing back` | Possible terms such as *blurb*, grouped by meaning | Your model |
+| `/map compare walking, cycling and taking the train` | A visual comparison | Your model |
+| `/express Could we move our meeting to Thursday?` | Alternative ways to ask | Your model |
 
-For an email reply, bring in the message first, then add your direction after
-`/email`, such as "accept, but suggest Thursday at 14:00." Glacier keeps the
-source message apart from your instruction, then drafts and reviews the reply
-in two model calls before it shows the result. Both calls count toward
-provider usage.
-
-**Launch** is a keyed app palette. Add up to eight apps by bundle ID in
-Glacier's manifest, then set its shortcut in **Settings → Shortcuts**. The
-suggested Hyper layout assigns Hyper+A.
+You can also launch apps and search filenames in folders you choose. **Launch** gives up to eight favourite apps their own keys. Add their bundle IDs to the manifest and assign a shortcut in Settings.
 
 ## Privacy and defaults
 
-<p align="center"><img src="docs/media/onboarding.png" width="600" alt="Glacier's native Getting started screen, with a local date calculation and the choices Try Glacier first or Get started."></p>
+**Start locally.** Calculations, QR codes, file search and Collect work without a model. Choose which folders Glacier can search. Folder access alone gives Glacier no permission to upload files.
 
-The first-run setup asks about each choice below. **Try Glacier first** takes
-you to local examples without completing setup, and **Settings → General →
-Getting started…** brings the setup back.
+**Choose when to connect.** Paper sends search terms to the registries you use. Crossref works without a key. OpenAlex needs one. Weather and pronunciation use their own online services.
 
-| Choice | Starts as | What it means |
-| :-- | :-- | :-- |
-| Opening shortcut | Yours to pick | Individual global tool shortcuts start off. Hyper is optional and needs an external key remapper |
-| Selected-text access | Optional | Uses macOS Accessibility; local tools work without it |
-| Search folders | Folders you choose | Search access does not authorize uploading file contents |
-| Clipboard history | Off | Opt in during setup or in Settings |
-| AI provider | None | A saved key stays in Keychain or an external reference you choose. **Test connection** is a separate network request |
-| Automatic AI requests | Off | Enable them per tool. Content sent to a cloud provider leaves your Mac; an Ollama profile can use a local model |
-| Login startup | Yours to pick | Set during setup or in Settings |
+**Bring a model for writing and diagrams.** Choose Ollama for a local model, or connect Cerebras, OpenRouter, OpenAI or Anthropic. A cloud provider receives the content you submit. API charges are separate from chat subscriptions. Email and Message use one model call to draft and another to check the draft. Both count towards usage.
 
-[Using Glacier](docs/using-glacier_d1e043654b567813.md) covers provider setup,
-Express and Tip controls, settings and uninstalling. [Security](SECURITY.md) describes
-the boundaries and how to report a vulnerability.
+**What Tip remembers.** Your model receives your clues and any terms you pick with Nearer. Asking for more also sends the terms on screen. Tip keeps a [local history of copied terms and their clues](docs/using-glacier_d1e043654b567813.md#tip). A suggestion can be wrong.
+
+| Setting | First run |
+| --- | --- |
+| Shortcuts | Choose your opening shortcut. Individual global shortcuts start off. Hyper is optional and needs an external remapper. |
+| Selected text | Grant macOS Accessibility access if you want to bring selections in from other apps. |
+| Clipboard history | Off until you opt in. |
+| Model provider | None. Keep credentials in Keychain or use an external reference. Saving a key makes no request. **Test connection** does. |
+| Automatic AI requests | Off. You can enable them per command. |
+| Login startup | Your choice during setup or in Settings. |
+
+<details>
+<summary>See the Getting started window</summary>
+
+<p align="center">
+  <img src="docs/media/onboarding.png" width="600" alt="Glacier’s welcome window offers a local date calculation and a choice between Try Glacier first and Get started.">
+</p>
+
+Reopen it from **Settings → General → Getting started…**.
+
+</details>
 
 ## Find your way
 
-| You want to… | Start with |
-| :-- | :-- |
-| Try Glacier | [Try it locally](#try-it-locally) → [Things to try](#things-to-try) |
-| Use it every day | [Using Glacier](docs/using-glacier_d1e043654b567813.md) |
-| Understand how it is built | [Architecture](docs/glacier-architecture_b2669b52851e2771.md) |
-| Add a tool | [Minimal module example](Examples/MinimalModule/README.md) · `Sources/GlacierModuleKit` |
-| Contribute a change | [Contribution guide](CONTRIBUTING.md) |
-| Build a release | [Release preparation](docs/glacier-release-preparation_88189953575222a9.md) |
-| Report a vulnerability | [`SECURITY.md`](SECURITY.md) |
-| Check licences | [Third-party notices](THIRD_PARTY_NOTICES.md) · [demo-media provenance](docs/media/README.md) |
+- [Using Glacier](docs/using-glacier_d1e043654b567813.md) covers shortcuts, provider setup, settings and uninstalling.
+- [Architecture](docs/glacier-architecture_b2669b52851e2771.md) explains how commands, windows and services fit together.
+- [Contributing](CONTRIBUTING.md) covers changes, tests and review. For a first module, see the [runnable example](Examples/MinimalModule/README.md).
+- [Release preparation](docs/glacier-release-preparation_88189953575222a9.md) covers optimized builds, archives and distribution checks.
+- [Security](SECURITY.md) explains how to report a vulnerability.
 
 ## How it is built
 
-Glacier is a **Swift 6 and AppKit** app with SQLite-backed run storage and a
-bundled pronunciation helper.
+Glacier is a native **Swift 6 and AppKit** app. It stores runs in SQLite and bundles a Python helper for pronunciation. Several shared Swift targets retain the `Omni` name. Glacier runs independently of any Omni installation.
 
-```mermaid
-flowchart TB
-    app["GlacierApp"] --> runtime["GlacierRuntime"]
-    runtime --> modules["Modules"]
-    runtime --> workspace["Workspace"]
-    runtime --> connections["Connections"]
-    runtime --> search["Search"]
-    runtime --> platform["Platform"]
-    runtime --> pronunciation["Pronunciation"]
-    modules & workspace & connections & search & platform & pronunciation --> omni["Omni foundation"]
-    pronunciation --> helper(["Python helper"])
-```
+<details>
+<summary>Where the code lives</summary>
 
-| Part | Owns |
-| :-- | :-- |
-| `GlacierApp` | Process entry |
-| `GlacierRuntime` | Composes local stores, providers, settings and native UI |
-| Modules: `GlacierModuleKit`, `GlacierBuiltins` | The compiled-module interface: module availability across aliases, shortcuts and help, and the tool catalogue that modules register in |
-| `GlacierWorkspace` | Native tool windows, wired to injected services |
-| `GlacierConfiguration` | Versioned preferences and private app paths |
-| `GlacierConnections` | Credential sources, per-provider destination grants, Keychain references and HTTP transports |
-| `GlacierSearch` | Search sources, metadata snapshots and FSEvents updates |
-| `GlacierPlatform` | Shortcuts, keyboard labels, Terminal and Finder actions |
-| `GlacierPronunciation` | The bridge to the pinned, app-bundled Python helper |
-| Omni foundation: `OmniCore`, `OmniRun`, `OmniApplication`, `OmniModels`, `OmniPresentation` | Domain, run history, model validation and native surfaces |
+| Target | Responsibility |
+| --- | --- |
+| `GlacierApp` and `GlacierRuntime` | Start the app and connect stores, provider profiles, settings and native UI. |
+| `GlacierModuleKit` and `GlacierBuiltins` | Register commands and coordinate availability across aliases, shortcuts and help. |
+| `GlacierWorkspace` | Present native windows with the services each one needs. |
+| `GlacierConfiguration` | Manage versioned preferences and private app paths. |
+| `GlacierConnections` | Resolve credentials, enforce provider destinations and handle HTTP requests. |
+| `GlacierSearch` | Index file metadata and track changes with FSEvents. |
+| `GlacierPlatform` | Handle shortcuts, keyboard labels, Terminal and Finder actions. |
+| `GlacierPronunciation` | Call the bundled Python helper. |
+| `OmniCore`, `OmniRun`, `OmniApplication`, `OmniModels` and `OmniPresentation` | Implement domain logic, history, validation and shared native UI. |
 
-Some shared source targets keep the `Omni` name from the project's origins.
-Glacier runs standalone, independent of any Omni installation.
+</details>
 
-Run the synthetic test suite:
+Run the [synthetic checks](.github/workflows/synthetic.yml) with temporary state and fake transports. Keep personal API keys and desktop actions out of tests.
 
 ```sh
 uv run --offline --no-project python Scripts/run_tests.py -- -j 4
 ```
 
-Tests use temporary state, fake transports and synthetic platform effects;
-they must not use personal API keys or operate your desktop. The
-[synthetic checks workflow](.github/workflows/synthetic.yml) runs the Swift and
-Python checks.
-
-To add a tool, start with the runnable
-[minimal module example](Examples/MinimalModule/README.md). It registers a
-`/trim` tool through the same module interface the app uses:
+The example module adds a `/trim` command using the same interface as Glacier’s built-in commands.
 
 ```sh
 swift run --disable-index-store glacier-example
 ```
 
-Modules run as trusted, compiled Swift code inside the app, without a plugin
-sandbox, and arrive through ordinary pull requests. The [architecture](docs/glacier-architecture_b2669b52851e2771.md)
-and the [contribution guide](CONTRIBUTING.md) have the code map, validation
-commands and contribution expectations.
+Modules are trusted Swift code compiled into the app. They run without a plugin sandbox. Submit changes through the [contribution process](CONTRIBUTING.md).
 
 ## License
 
-Glacier is free software under **[GNU GPL v3 only](LICENSE)**
-(`GPL-3.0-only`). You can use, inspect, modify and redistribute it under those
-terms. Dependencies and data keep their own licenses; see
-[third-party notices](THIRD_PARTY_NOTICES.md) and
-[demo-media provenance](docs/media/README.md).
+Glacier is free software under the [GNU General Public License v3 only](LICENSE) (`GPL-3.0-only`). See [third-party notices](THIRD_PARTY_NOTICES.md) and [media notes](docs/media/README.md) for the licences and origins of dependencies, data and illustrations.
