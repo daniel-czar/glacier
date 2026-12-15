@@ -1,0 +1,17 @@
+{
+  "retrieved": "2026-11-02",
+  "purpose": "Provider compatibility and GitHub destination marks; no affiliation or endorsement implied",
+  "sources": {
+    "github": "https://raw.githubusercontent.com/primer/octicons/main/icons/mark-github-16.svg",
+    "anthropic": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/anthropic.svg",
+    "openrouter": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/openrouter.svg",
+    "ollama": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/ollama.svg",
+    "cerebras": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/cerebras.svg",
+    "openai": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/openai.svg"
+  },
+  "license_sources": {
+    "octicons": "https://github.com/primer/octicons/blob/main/LICENSE",
+    "simple-icons": "https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md",
+    "lobe-icons": "https://github.com/lobehub/lobe-icons/blob/master/LICENSE"
+  }
+}

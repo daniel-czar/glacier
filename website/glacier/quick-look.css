@@ -1,0 +1,443 @@
+/* One Mail example, scoped to this separate cut. */
+#demo-h {
+  font-size: clamp(36px, 4.2vw, 69px);
+}
+#demo .lede {
+  max-width: 49ch;
+}
+#glacier-film .gf-mail {
+  top: 3.85cqw;
+  width: 84%;
+  left: 8%;
+  height: 50cqw;
+  transform: translateX(var(--nudge, 0));
+  background: #fff;
+}
+#glacier-film .gf-scene {
+  height: 61.5cqw;
+  font-size: 1.88cqw;
+  line-height: 1.38;
+}
+#glacier-film .gf-toolbar {
+  height: 4.65cqw;
+}
+#glacier-film .gf-actions {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 1cqw;
+  font-size: 1.52cqw;
+}
+#glacier-film .mq-replyall {
+  display: inline-block;
+  font-weight: 550;
+  padding: 0.3cqw 0.67cqw;
+  border-radius: 0.5cqw;
+}
+#glacier-film .mq-click-reply .mq-replyall {
+  background: #0b75e8;
+  color: white;
+}
+#glacier-film .gf-letter {
+  padding: 1.7cqw 3.2cqw;
+}
+#glacier-film .gf-author {
+  font-size: 1.84cqw;
+}
+#glacier-film .gf-avatar {
+  width: 4.75cqw;
+}
+#glacier-film .mq-address {
+  font-size: 1.58cqw;
+  color: #536578;
+  line-height: 1.38;
+}
+#glacier-film .mq-address > span {
+  padding-inline: 0.25em;
+}
+#glacier-film .mq-address b {
+  font-weight: 500;
+  display: inline-block;
+  padding: 0.05em 0.26em;
+  border-radius: 0.26em;
+}
+#glacier-film .mq-cc .mq-address b {
+  background: #ffe5ac;
+  color: #734300;
+  box-shadow: 0 0 0 1px #e6bc62;
+}
+#glacier-film .mq-subject {
+  font-weight: 630;
+  letter-spacing: -0.03em;
+  font-size: 2.17cqw;
+  margin: 1.38cqw 0 1.06cqw;
+}
+#glacier-film .mq-body {
+  opacity: calc(1 - var(--tint, 0) * 0.63);
+  filter: blur(calc(var(--tint, 0) * 0.15cqw));
+}
+#glacier-film .mq-body p,
+#glacier-film .gf-answer p,
+#glacier-film .mq-final p {
+  margin: 0 0 0.76em;
+  line-height: 1.38;
+}
+#glacier-film .mq-body p:last-child,
+#glacier-film .gf-answer p:last-child {
+  margin-bottom: 0;
+}
+#glacier-film .mq-body mark,
+#glacier-film .gf-answer em,
+#glacier-film .gf-answer strong,
+#glacier-film .mq-body .aside {
+  background: none;
+  color: inherit;
+  font-weight: inherit;
+  font-style: normal;
+  padding: 0.04em 0;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+  border-radius: 0.12em;
+}
+#glacier-film .mq-body mark {
+  background: linear-gradient(#c0e4ff, #c0e4ff) no-repeat;
+  background-size: var(--ask0) 100%;
+}
+#glacier-film .mq-body p:nth-child(3) mark {
+  background-size: var(--ask1) 100%;
+}
+#glacier-film .mq-body p:nth-child(4) mark {
+  background-size: var(--ask2) 100%;
+}
+#glacier-film .mq-cc .mq-body .aside {
+  background: #ffe6ae;
+}
+#glacier-film .mq-show-source .mq-body p > span {
+  background: linear-gradient(#bddfff, #bddfff) no-repeat;
+  background-size: var(--selection) 100%;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+#glacier-film .mq-show-source .mq-body mark,
+#glacier-film .mq-show-source .mq-body .aside {
+  background: transparent;
+}
+#glacier-film .mq-compose {
+  display: none;
+}
+#glacier-film .gf-return :is(.gf-author, .gf-letter > .mq-subject, .mq-body, .gf-actions) {
+  display: none;
+}
+#glacier-film .gf-return .mq-compose {
+  display: block;
+}
+#glacier-film .mq-compose > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 0.6em;
+  color: #223f5d;
+  font-weight: 500;
+  padding: 0.7em 0;
+  font-size: 1.85cqw;
+  border-bottom: 1px solid #d5e0e9;
+}
+#glacier-film .mq-compose > div:first-child span {
+  color: #677688;
+  font-weight: 450;
+}
+#glacier-film .mq-compose .mq-subject {
+  margin: 0 0 2cqw;
+  border-bottom: 1px solid #d5e0e9;
+  padding: 0.65em 0;
+}
+#glacier-film .mq-final {
+  font-size: 2.18cqw;
+  line-height: 1.45;
+}
+#glacier-film .mq-final p {
+  display: none;
+}
+#glacier-film .mq-paste .mq-final p {
+  display: block;
+}
+#glacier-film .mq-paste .mq-final p:last-of-type {
+  display: inline;
+}
+#glacier-film .gf-pad {
+  width: 70%;
+  left: 23%;
+  top: 16.5cqw;
+  font-size: 1.98cqw;
+  transform-origin: 70% 50%;
+  box-shadow:
+    0 1px 3px #0f395336,
+    0 1.75cqw 5cqw -0.9cqw #0d365e5c,
+    0 0 0 1px #2c538a24;
+  background: linear-gradient(125deg, #fcfdff, #edf7ff);
+}
+#glacier-film .gf-step {
+  padding-top: 1.75cqw;
+}
+#glacier-film .gf-pick {
+  margin: 1cqw 0 2cqw;
+  padding: 1cqw;
+}
+#glacier-film .gf-offer small {
+  font-size: 0.87em;
+  color: #535f71;
+}
+#glacier-film .gf-label {
+  font-size: 1.38cqw;
+  color: #435b76;
+}
+#glacier-film .gf-option {
+  padding: 0.49cqw 0.79cqw;
+  margin-bottom: 0.3cqw;
+  line-height: 1.35;
+  color: #344d69;
+}
+#glacier-film .gf-option > span {
+  font-size: 0.8em;
+  width: 1em;
+  font-variant-numeric: tabular-nums;
+}
+#glacier-film .mq-marked .gf-option:nth-of-type(3),
+#glacier-film .gf-scene:not(.mq-marked) .gf-option:nth-of-type(2) {
+  background: #c9e6ff;
+  color: #072d55;
+}
+#glacier-film .mq-optional {
+  margin-top: 1.53cqw;
+}
+#glacier-film .gf-detail {
+  margin: 0 0 1.42cqw;
+  padding: 0.85cqw 0.98cqw;
+  line-height: 1.35;
+}
+#glacier-film .gf-detail b {
+  font-weight: 540;
+}
+#glacier-film .gf-quote {
+  font-size: 0.89em;
+  letter-spacing: -0.015em;
+  margin-top: 0.25em;
+  color: #445875;
+}
+#glacier-film .gf-tick {
+  width: 2.15cqw;
+}
+#glacier-film .gf-ticked .gf-detail {
+  background: #e2effd;
+}
+#glacier-film .gf-footer {
+  font-size: 1.63cqw;
+  line-height: 1.38;
+  padding-top: 1.22cqw;
+  padding-bottom: 1.25cqw;
+}
+#glacier-film .mq-position {
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin-bottom: 1.2cqw;
+}
+#glacier-film .gf-note {
+  padding: 1.08cqw 1.25cqw;
+  font-size: 2.2cqw;
+  min-height: 5.7cqw;
+}
+#glacier-film .gf-answer {
+  font-size: 2.1cqw;
+  letter-spacing: -0.02em;
+  line-height: 1.39;
+  text-wrap: pretty;
+  padding: 0.15cqw 0 0.6cqw;
+}
+#glacier-film .gf-answer p {
+  margin-bottom: 0.65em;
+}
+#glacier-film .mq-check-time .gf-answer em {
+  background: #c1e1ff;
+}
+#glacier-film .mq-check-price .gf-answer strong {
+  background: #c9eedd;
+}
+#glacier-film .gf-copied .gf-answer {
+  background: none;
+}
+#glacier-film .gf-copied .gf-answer p > span {
+  background: #badeff;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+#glacier-film .gf-captions {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  bottom: 0.5cqw;
+  min-height: 5.2cqw;
+  gap: 1.15cqw;
+  font-size: 2.06cqw;
+  letter-spacing: -0.017em;
+}
+#glacier-film .gf-key {
+  position: static;
+  min-width: 3cqw;
+  font-size: 1.78cqw;
+  padding: 0.3cqw 1cqw;
+  border-radius: 0.75cqw;
+  border-bottom-width: 2px;
+  background: #ffffffec;
+  color: #153657;
+  text-shadow: none;
+}
+@container gf (max-width:720px) {
+  #glacier-film .gf-scene {
+    height: 137cqw;
+    font-size: 3.91cqw;
+  }
+  #glacier-film .gf-mail {
+    left: 3.5%;
+    width: 92%;
+    height: 117cqw;
+    top: 4.9cqw;
+    transform: translateX(calc(var(--nudge, 0%) * 0.32));
+  }
+  #glacier-film .gf-toolbar {
+    height: 9cqw;
+  }
+  #glacier-film .gf-actions {
+    font-size: 3.1cqw;
+  }
+  #glacier-film .mq-replyall {
+    padding: 0.55cqw 1.5cqw;
+    border-radius: 1cqw;
+  }
+  #glacier-film .gf-letter {
+    padding: 3.45cqw 3.8cqw;
+  }
+  #glacier-film .gf-author {
+    font-size: 4cqw;
+  }
+  #glacier-film .mq-address {
+    font-size: 3.37cqw;
+  }
+  #glacier-film .gf-avatar {
+    width: 9cqw;
+  }
+  #glacier-film .mq-subject {
+    font-size: 4.48cqw;
+    margin: 2.35cqw 0 2cqw;
+  }
+  #glacier-film .mq-body p {
+    margin-bottom: 0.68em;
+    line-height: 1.33;
+  }
+  #glacier-film .gf-pad {
+    left: 5.3%;
+    width: 91.7%;
+    top: 35cqw;
+    font-size: 4.01cqw;
+    letter-spacing: -0.015em;
+  }
+  #glacier-film .gf-step {
+    padding-top: 3.3cqw;
+  }
+  #glacier-film .gf-label {
+    font-size: 2.96cqw;
+  }
+  #glacier-film .gf-option {
+    padding: 1.24cqw 1.5cqw;
+    gap: 1.6cqw;
+    line-height: 1.25;
+    margin-bottom: 0.45cqw;
+  }
+  #glacier-film .gf-option > span {
+    width: 1.12em;
+    flex: none;
+  }
+  #glacier-film .mq-optional {
+    margin-top: 3cqw;
+  }
+  #glacier-film .gf-tick {
+    width: 4.5cqw;
+  }
+  #glacier-film .gf-detail {
+    padding: 1.7cqw 1.4cqw;
+    margin: 0 0 2cqw;
+  }
+  #glacier-film .gf-footer {
+    font-size: 3.45cqw;
+    padding: 2.1cqw 3.45cqw;
+  }
+  #glacier-film .gf-note {
+    font-size: 4.75cqw;
+    padding: 2cqw;
+    min-height: 11cqw;
+  }
+  #glacier-film .gf-answer {
+    font-size: 4.08cqw;
+    line-height: 1.32;
+  }
+  #glacier-film .gf-answer p {
+    margin-bottom: 0.59em;
+    line-height: 1.31;
+  }
+  #glacier-film .gf-pick {
+    padding: 2cqw;
+    margin-block: 2.5cqw 3cqw;
+  }
+  #glacier-film .mq-compose > div:first-child {
+    font-size: 3.78cqw;
+  }
+  #glacier-film .mq-compose .mq-subject {
+    padding: 3cqw 0;
+    margin: 0 0 4cqw;
+  }
+  #glacier-film .mq-final {
+    font-size: 4.27cqw;
+  }
+  #glacier-film .gf-captions {
+    bottom: 1.2cqw;
+    min-height: 10.5cqw;
+    height: auto;
+    font-size: 3.8cqw;
+    padding: 0 3cqw;
+    gap: 2cqw;
+    text-wrap: balance;
+  }
+  #glacier-film .gf-key {
+    font-size: 3.37cqw;
+    padding: 0.55cqw 1.52cqw;
+    white-space: nowrap;
+    min-width: 6cqw;
+    border-radius: 1.1cqw;
+  }
+}
+/* The copy in Mail is plain text. The highlights only belong to the edit. */
+#glacier-film .mq-final :is(strong, em) {
+  font-weight: inherit;
+  font-style: normal;
+}
+#glacier-film .gf-letter > .mq-subject {
+  opacity: calc(1 - var(--tint, 0) * 0.75);
+  filter: blur(calc(var(--tint, 0) * 0.16cqw));
+}
+#glacier-film .gf-note {
+  padding-bottom: 0.86em;
+  text-wrap: balance;
+}
+@container gf (max-width:720px) {
+  #glacier-film .gf-letter > .mq-subject {
+    opacity: 1;
+    filter: none;
+  }
+  #glacier-film .gf-pad {
+    top: 36.4cqw;
+  }
+  #glacier-film .gf-note {
+    padding-bottom: 1.9cqw;
+  }
+  #glacier-film .gf-option {
+    padding-block: 0.98cqw;
+  }
+}

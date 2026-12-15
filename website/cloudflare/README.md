@@ -4,19 +4,17 @@ alias: glove stove best unhappy witness shallow
 kind: readme
 title: Glacier Cloudflare deployment
 created: '2026-11-04'
-updated: '2026-11-06'
-summary: Live Cloudflare website, local workflow and remaining release boundaries for glacierformac.com.
+updated: '2026-12-15'
+summary: Local build, verification and release boundaries for the Glacier website on Cloudflare.
 tags: [glacier, website, cloudflare]
 ---
 
 # Glacier website deployment
 
-Live: https://glacierformac.com/, deployed on 6 November 2026 to the existing
-Cloudflare account using Workers Static Assets. HTTP redirects to HTTPS.
-The source repository is public under GPL-3.0-only. No signed Mac app download
-is published.
-This folder is the deployment source; it contains no account credentials.
-The local checks below do not deploy it.
+The [live site](https://glacierformac.com/) has used Workers Static Assets on the
+existing Cloudflare account since 6 November 2026. HTTP redirects to HTTPS. This
+folder builds the three-page website for local review and deployment. The source
+repository is public under GPL-3.0-only. A signed Mac app download is pending.
 
 ## Local source workflow
 
@@ -30,9 +28,10 @@ WRANGLER_SEND_METRICS=false npm run check:cloudflare
 WRANGLER_SEND_METRICS=false npm run preview
 ```
 
-The preview is `http://127.0.0.1:8280/`. With it running, a second terminal can run
-`npm run check:http` to verify real asset responses and exact video byte ranges.
-No login, upload or Cloudflare account mutation is needed for these checks.
+The preview opens at `http://127.0.0.1:8280/`. While it runs, use a second terminal
+to run `npm run check:http`. That verifies the clean routes and redirects, each
+asset against the manifest, the branded 404 and exact video byte ranges. These
+checks run locally without a Cloudflare login.
 
 `npm run package` creates `artifacts/glacier-cloudflare-LOCAL-READY.zip`, its SHA-256
 file and an unpacked deployment folder. The ZIP includes its own `dist/`, Worker,
@@ -49,11 +48,13 @@ Use the source folder for subsequent website edits and regenerate the ZIP.
 ## Public files and video
 
 `scripts/build.mjs` uses an explicit allowlist. It copies only the selected
-Glacier HTML, CSS, JavaScript, images, provider marks/notices and the finished
-masked recording. The page becomes the domain root; recording URLs become
-`media/recording-20261102/`. Media bytes are unchanged. `dist/` is the only
-directory Wrangler uploads as public assets; worker/configuration files sit
-outside it. Unknown paths return the branded 404, not the homepage.
+Glacier HTML, CSS, JavaScript, images, locally hosted Inter and its license,
+provider marks and notices, and the finished masked recording. The three
+canonical routes are `/`, `/gallery` and `/guide`. Requests for the HTML filenames
+and trailing-slash aliases redirect to the clean routes. The existing
+`/media/recording-20261102/` URLs and file bytes are preserved. Wrangler serves
+public assets from `dist/`. The Worker and configuration sit outside it. Unknown
+paths return the branded 404 with `noindex`.
 
 `worker.mjs` handles only the two video paths. Cloudflare's asset service does
 not supply partial responses itself; the Worker implements single byte ranges,
@@ -62,16 +63,24 @@ Multiple or malformed ranges receive the complete file. The small bounded video
 files make this simpler than adding an R2 account/storage dependency.
 All other requests use static asset serving.
 
+## Regenerating the share image
+
+Open `scripts/social-card.html` in a local browser at a 1200 × 630 viewport.
+Wait for the local font and images to finish loading, then capture that exact
+viewport as a high-quality JPEG at `website/glacier/assets/social-card.jpg`.
+Update the `?v=` share-image version in the Open Graph and Twitter metadata of
+all three pages, then rebuild and rerun the local checks. The card template
+stays outside `dist/`.
+
 ## Availability and remaining release work
 
-- The site links the public source repository and a clearly labeled source ZIP. The ZIP
-  is not a Mac app. Build instructions live in the repository README. No local
-  ad-hoc app archive is exposed from this site.
+- The site links the public source repository. The guide links a source ZIP and
+  directs readers to the build instructions in the repository README.
 - Complete Apple signing/notarization and the real first-use checks before
   presenting an app download as ready.
-- Future deployments use the authorized Cloudflare account and `npm run deploy`
-  from this folder. The configuration declares only the apex domain; `www`
-  is not configured.
+- The site owner deploys from the authorized Cloudflare account
+  with `npm run deploy` in this folder. The configuration serves the apex domain
+  `glacierformac.com`.
 
 The previous deployment passed live checks for HTTPS, HTTP redirection, every exported asset,
 excluded-file 404s, MP4/WebM full bytes and range responses, browser playback,
@@ -80,10 +89,11 @@ local build artifact, not a live deployment status record. Hosted source-check r
 [GitHub Actions](https://github.com/daniel-czar/glacier/actions). They do not
 sign or publish a Mac app.
 
-The canonical URL, Open Graph URL/image and sitemap already target
-`https://glacierformac.com/`. The public site has no analytics, forms, AI requests
-or website-side credentials. Static response headers restrict scripts and media
-to this origin while permitting the existing inline styling used by the demos.
+Each page declares its canonical and Open Graph URLs on `https://glacierformac.com`.
+All three canonical routes appear in the sitemap and use the same share image.
+The public site has no analytics, forms, AI requests or website-side credentials.
+Static response headers restrict scripts and media to this origin while permitting
+the inline styling used by the demos.
 
 ## Why this arrangement
 

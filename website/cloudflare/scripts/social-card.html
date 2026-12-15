@@ -1,0 +1,215 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Glacier social card</title>
+    <meta name="viewport" content="width=1200" />
+    <style>
+      @font-face {
+        font-family: Inter;
+        src: url(../../glacier/assets/InterVariable.ttf) format('truetype');
+        font-weight: 100 900;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        color: #092640;
+        font-family: Inter, system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        width: 1200px;
+        height: 630px;
+        position: relative;
+        overflow: hidden;
+        background:
+          linear-gradient(102deg, #fbfdff 1%, #f3fafffa 22%, #eef8ffd9 40%, #dbf2ff24 70%, #e0e5ff16),
+          url(../../glacier/assets/ice.webp) center 52% / cover;
+      }
+      header {
+        position: absolute;
+        top: 80px;
+        left: 65px;
+        display: flex;
+        align-items: center;
+        font-size: 43px;
+        letter-spacing: -0.05em;
+        gap: 12px;
+        font-weight: 650;
+      }
+      header img {
+        width: 80px;
+        height: 80px;
+      }
+      header span {
+        font-size: 30px;
+        font-weight: 500;
+        letter-spacing: -0.03em;
+        color: #527087;
+      }
+      h1 {
+        font-size: 72px;
+        margin: 0;
+        position: absolute;
+        left: 76px;
+        top: 201px;
+        letter-spacing: -0.055em;
+        font-variation-settings: 'opsz' 32;
+        font-weight: 620;
+        line-height: 1.04;
+      }
+      h1 span {
+        display: inline-block;
+        color: #0566b6;
+        position: relative;
+      }
+      h1 svg {
+        left: 6px;
+        bottom: -19px;
+        width: 97%;
+        position: absolute;
+      }
+      footer {
+        position: absolute;
+        bottom: 79px;
+        left: 78px;
+        color: #314f6b;
+        font-size: 26px;
+        letter-spacing: -0.025em;
+        font-weight: 515;
+      }
+      section {
+        position: absolute;
+        top: 142px;
+        right: 60px;
+        width: 520px;
+        letter-spacing: -0.035em;
+        background: linear-gradient(114deg, #fffffffc, #f1f8fffa 70%, #e7f3fffa);
+        border: 1.5px solid white;
+        border-radius: 29px;
+        box-shadow:
+          0 0 0 1px #15395e29,
+          0 36px 68px -15px #082c5761,
+          0 5px 13px #122e5d21;
+        overflow: hidden;
+      }
+      .field,
+      .guess,
+      .actions {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+      }
+      .field {
+        padding: 27px 25px 26px 30px;
+        border-bottom: 1px solid #c1d6e8;
+        font-size: 27px;
+        font-weight: 465;
+        letter-spacing: -0.033em;
+      }
+      .field b {
+        font-size: 18px;
+        border-radius: 20px;
+        letter-spacing: -0.01em;
+        font-weight: 600;
+        background: #d1edea;
+        color: #07695e;
+        padding: 6px 14px;
+      }
+      .answers {
+        padding: 20px;
+      }
+      .guess {
+        color: #0a3b6a;
+        border-radius: 14px;
+        background: #d8ebff;
+        padding: 14px 19px;
+        font-weight: 600;
+        font-size: 36px;
+        letter-spacing: -0.04em;
+      }
+      .guess svg {
+        width: 30px;
+        stroke: #106cc1;
+      }
+      small {
+        font-size: 21px;
+        display: block;
+        font-weight: 480;
+        letter-spacing: -0.02em;
+        color: #40607c;
+        margin-top: 3px;
+      }
+      .others {
+        font-size: 21px;
+        color: #436580;
+        letter-spacing: -0.022em;
+        line-height: 1.4;
+        margin: 16px 0 2px 6px;
+      }
+      .actions {
+        font-size: 19px;
+        color: #335671;
+        font-weight: 500;
+        border-top: 1px solid #c1d6e8;
+        padding: 18px 26px 19px 30px;
+        letter-spacing: -0.015em;
+      }
+      .actions strong {
+        display: flex;
+        align-items: center;
+        font-weight: 560;
+        gap: 9px;
+        color: #0c3658;
+      }
+      kbd {
+        font: 500 19px/1.1 Inter;
+        background: white;
+        border-radius: 7px;
+        border: 1px solid #aebfcf;
+        box-shadow: 0 1.5px 0 #9fb6ce;
+        padding: 3px 8px;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header><img alt="" src="../../glacier/assets/glacier.webp" />Glacier <span>for Mac</span></header>
+      <h1>
+        For everything<br />that happens<br /><span
+          >mid-thought.<svg viewBox="0 0 400 28" fill="none">
+            <path
+              d="M5 22Q146 -2 395 12"
+              stroke="currentColor"
+              stroke-width="7"
+              stroke-linecap="round"
+            /></svg
+        ></span>
+      </h1>
+      <footer>glacierformac.com</footer>
+      <section aria-label="Illustrated example of Tip">
+        <div class="field">everyone remembers it wrong<b>Tip</b></div>
+        <div class="answers">
+          <div class="guess">
+            <div>Mandela effect<small>a shared false memory</small></div>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M20 5v8H4m6-6-6 6 6 6" />
+            </svg>
+          </div>
+          <p class="others">misquote · déjà vu · collective memory</p>
+        </div>
+        <div class="actions">
+          <span>Uses your model</span><strong><kbd>↩</kbd> Copy and close</strong>
+        </div>
+      </section>
+    </main>
+  </body>
+</html>
