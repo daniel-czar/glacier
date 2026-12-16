@@ -84,6 +84,25 @@ test('public export contains the three canonical pages, public assets and unchan
   } finally { await rm(temporary, { recursive: true, force: true }); }
 });
 
+test('setup instructions match the README build and keep the prompt inspectable', async () => {
+  const guide = await readFile(path.resolve(project, '../glacier/guide.html'), 'utf8');
+  const readme = await readFile(path.resolve(project, '../../README.md'), 'utf8');
+  const documented = /## Try it locally[\s\S]*?```sh\n([\s\S]*?)\n```/.exec(readme)[1].trim();
+  const commands = /<pre [^>]*id="build-commands"[^>]*>([^<]+)<\/pre>/.exec(guide)[1].trim();
+  assert.equal(commands.replaceAll(' &amp;&amp;\n', '\n'), documented);
+  assert.equal(commands.split(' &amp;&amp;\n').length, 4, 'each step waits for the previous one to succeed');
+  const prompt = /<div [^>]*id="agent-prompt"[^>]*>([^<]+)<\/div>/.exec(guide)[1];
+  assert.ok(prompt.includes(repository));
+  assert.ok(prompt.includes(documented.split('\n')[2]));
+  assert.ok(prompt.includes('Before running any project code'));
+  assert.ok(prompt.indexOf('Before running any project code') < prompt.indexOf('Build with uv run'));
+  assert.match(guide, /aria-controls="prompt-panel"/);
+  assert.match(guide, /data-copy="agent-prompt"/);
+  assert.match(guide, /data-copy="build-commands"/);
+  assert.match(guide, /src="\/build-guide.js"/);
+  assert.match(guide, /href="\/build-guide.css"/);
+});
+
 test('exported pages, styles and scripts use existing public assets and clean routes', async () => {
   const temporary = await mkdtemp(path.join(tmpdir(), 'glacier-web-'));
   try {

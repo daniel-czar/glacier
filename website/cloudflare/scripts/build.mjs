@@ -10,6 +10,8 @@ const pages = { 'index.html': '/', 'gallery.html': '/gallery', 'guide.html': '/g
 const siteFiles = [
   ...Object.keys(pages),
   'navigation.css', 'navigation.js',
+  'build-guide.css', 'build-guide.js',
+  ...['codex', 'chatgpt', 'gemini', 'antigravity'].map(name => `assets/agents/${name}.png`),
   'site.css', 'film.css', 'quick-look.css', 'spotlights.css', 'tools.css',
   'tip.css', 'stories.css', 'combined.css', 'gallery.css',
   'g-runtime.js', 'reel-icons.js', 'collect-act.js', 'combined-scenes.js',

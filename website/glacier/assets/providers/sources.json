@@ -1,17 +1,42 @@
 {
   "retrieved": "2026-11-02",
-  "purpose": "Provider compatibility and GitHub destination marks; no affiliation or endorsement implied",
+  "purpose": "Provider marks, examples of agent interfaces, and the GitHub destination. No affiliation or endorsement implied.",
   "sources": {
     "github": "https://raw.githubusercontent.com/primer/octicons/main/icons/mark-github-16.svg",
     "anthropic": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/anthropic.svg",
     "openrouter": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/openrouter.svg",
     "ollama": "https://raw.githubusercontent.com/simple-icons/simple-icons/develop/icons/ollama.svg",
     "cerebras": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/cerebras.svg",
-    "openai": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/openai.svg"
+    "openai": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/openai.svg",
+    "claudecode": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/claudecode.svg",
+    "claude": "https://raw.githubusercontent.com/lobehub/lobe-icons/master/packages/static-svg/icons/claude.svg"
   },
   "license_sources": {
     "octicons": "https://github.com/primer/octicons/blob/main/LICENSE",
     "simple-icons": "https://github.com/simple-icons/simple-icons/blob/develop/LICENSE.md",
     "lobe-icons": "https://github.com/lobehub/lobe-icons/blob/master/LICENSE"
-  }
+  },
+  "agentArtwork": {
+    "codex": {
+      "name": "Codex",
+      "file": "assets/agents/codex.png",
+      "source": "Supplied artwork"
+    },
+    "chatgpt": {
+      "name": "ChatGPT",
+      "file": "assets/agents/chatgpt.png",
+      "source": "Supplied artwork"
+    },
+    "gemini": {
+      "name": "Gemini",
+      "file": "assets/agents/gemini.png",
+      "source": "Supplied artwork"
+    },
+    "antigravity": {
+      "name": "Google Antigravity",
+      "file": "assets/agents/antigravity.png",
+      "source": "Supplied artwork"
+    }
+  },
+  "agentMarksRetrieved": "2026-12-16"
 }
