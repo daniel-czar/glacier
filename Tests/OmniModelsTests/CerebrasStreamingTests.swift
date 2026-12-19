@@ -15,11 +15,13 @@ private actor StreamCapture {
     private let chunks: [Data]
     private let status: Int
     private let cancelMarker: CancelMarker?
+    private let terminalError: (any Error)?
 
-    init(chunks: [Data], status: Int = 200, cancelMarker: CancelMarker? = nil) {
+    init(chunks: [Data], status: Int = 200, cancelMarker: CancelMarker? = nil, terminalError: (any Error)? = nil) {
         self.chunks = chunks
         self.status = status
         self.cancelMarker = cancelMarker
+        self.terminalError = terminalError
     }
 
     func response(to request: URLRequest) -> ModelHTTPByteStream {
@@ -27,9 +29,10 @@ private actor StreamCapture {
         let chunks = chunks
         let status = status
         let marker = cancelMarker
+        let error = terminalError
         return ModelHTTPByteStream(statusCode: status, chunks: AsyncThrowingStream { continuation in
             for chunk in chunks { continuation.yield(chunk) }
-            continuation.finish()
+            continuation.finish(throwing: error)
         }, cancel: { marker?.record() })
     }
 
@@ -134,6 +137,7 @@ private func liveTranslationRequest(offline: Bool = false) -> ModelGenerationReq
     #expect(request?.value(forHTTPHeaderField: "Authorization") == "Bearer fixture-key")
     #expect(request?.value(forHTTPHeaderField: "Accept") == "text/event-stream")
     let body = try jsonBody(request)
+    #expect(body["max_completion_tokens"] as? Int == 16_384)
     #expect(body["stream"] as? Bool == true)
     #expect(body["model"] as? String == "qwen-3.8-27b")
     #expect(body["reasoning_effort"] as? String == "none")
@@ -180,6 +184,19 @@ private func liveTranslationRequest(offline: Bool = false) -> ModelGenerationReq
         return
     }
     #expect(truncatedRecord.attempts.first?.identity?.failure == .contextOrOutputLimit)
+    let attempt = try #require(truncatedRecord.attempts.first)
+    let identity = try #require(attempt.identity)
+    #expect(identity.failureCause == .generationTruncated)
+    #expect(attempt.usage == ModelUsage(inputTokens: 8, outputTokens: 4))
+    #expect(firstError?.description.contains("output token limit") == true)
+
+    let encoded = try JSONEncoder().encode(identity)
+    #expect(try JSONDecoder().decode(ModelAttemptIdentity.self, from: encoded) == identity)
+    var legacy = try #require(JSONSerialization.jsonObject(with: encoded) as? [String: Any])
+    legacy.removeValue(forKey: "failureCause")
+    let decodedLegacy = try JSONDecoder().decode(ModelAttemptIdentity.self, from: JSONSerialization.data(withJSONObject: legacy))
+    #expect(decodedLegacy.failure == .contextOrOutputLimit)
+    #expect(decodedLegacy.failureCause == nil)
 
     let unnumbered = completionSSE.replacingOccurrences(of: "1. Good", with: "Good")
     let second = StreamCapture(chunks: [Data(unnumbered.utf8)])
@@ -233,4 +250,101 @@ private func liveTranslationRequest(offline: Bool = false) -> ModelGenerationReq
     let second = try await store.stream(liveTranslationRequest()) { _ in }
     #expect(second.response.text == "1. Good morning")
     #expect(await transport.requestCount == 2)
+}
+
+@Test func cerebrasStreamDistinguishesInputLimitFromTransportFailures() async throws {
+    let echoed = #"{"error":{"code":"context_length_exceeded","message":"private source echoed by provider"}}"#
+    let status413 = StreamCapture(chunks: [Data(echoed.utf8)], status: 413)
+    let status400 = StreamCapture(chunks: [Data(echoed.utf8)], status: 400)
+    let errorEvent = StreamCapture(chunks: [Data("event: error\ndata: \(echoed)\n\n".utf8)])
+    for capture in [status413, status400, errorEvent] {
+        let (store, _) = try streamHarness(capture)
+        let error = await brokerError { try await store.stream(liveTranslationRequest()) { _ in } }
+        let attempt = try #require(error?.record?.attempts.first)
+        #expect(attempt.identity?.failure == .contextOrOutputLimit)
+        #expect(attempt.identity?.failureCause == .requestTooLarge)
+        #expect(attempt.detail?.contains("private source") == false)
+        #expect(attempt.usage == nil)
+        #expect(await capture.requestCount == 1)
+    }
+
+    let partial = Data(completionSSE.replacingOccurrences(of: "data: [DONE]", with: "").utf8)
+    let interruptionCases: [(any Error, ModelFailureKind, ModelFailureCause)] = [
+        (URLError(.networkConnectionLost), .providerFailure, .networkDrop),
+        (URLError(.timedOut), .timeout, .timeout),
+        (ModelDriverFailure(.contextOrOutputLimit, cause: .streamBufferOverflow), .contextOrOutputLimit, .streamBufferOverflow)
+    ]
+    for (terminalError, kind, cause) in interruptionCases {
+        let capture = StreamCapture(chunks: [partial], terminalError: terminalError)
+        let (store, _) = try streamHarness(capture)
+        let error = await brokerError { try await store.stream(liveTranslationRequest()) { _ in } }
+        let attempt = try #require(error?.record?.attempts.first)
+        #expect(attempt.identity?.failure == kind)
+        #expect(attempt.identity?.failureCause == cause)
+        #expect(attempt.usage == ModelUsage(inputTokens: 8, outputTokens: 4))
+        #expect(await capture.requestCount == 1)
+    }
+}
+
+@Test func cerebrasStreamAllowsFramingOverheadWithinBoundButStillCapsAnswers() async throws {
+    let connection = try #require(ProviderRuntimeCatalog.connection("cerebras")).with(
+        credentialReference: .some(.environmentVariable(name: "CEREBRAS_TEST_KEY"))
+    )
+    let profile = try #require(ProviderRuntimeCatalog.profile("cerebras-fast"))
+    let framing = Data(("data: {\"choices\":[{\"delta\":{\"reasoning\":\"" + String(repeating: "r", count: 600) + "\"}}]}\n\n").utf8)
+    let framedCompletion = Array(repeating: framing, count: 2_000) + [Data(completionSSE.utf8)]
+    #expect(framing.count * 2_000 > ModelDriverRequest.defaultMaximumResponseBytes)
+
+    func stream(
+        _ chunks: [Data],
+        tokens: Int = 16_384,
+        bytes: Int = ModelDriverRequest.defaultMaximumResponseBytes
+    ) async throws -> ModelDriverResponse {
+        let transport = ScriptedStreamingTransport(capture: StreamCapture(chunks: chunks))
+        let driver = CerebrasHTTPDriver(transport: CapturingExchangeTransport(json: "{}"), credentials: RecordingCredentialResolver(), streamingTransport: transport)
+        let request = ModelDriverRequest(
+            generation: liveTranslationRequest(),
+            profile: profile.with(options: .init(maximumOutputTokens: tokens)),
+            connection: connection,
+            generationID: "framing",
+            attemptID: "framing#1",
+            deadline: ContinuousClock().now.advanced(by: .seconds(30)),
+            maximumResponseBytes: bytes
+        )
+        return try await driver.stream(request) { _ in }
+    }
+
+    #expect(try await stream(framedCompletion).text == "1. Good morning")
+    let lowerBound = await expectDriverFailure(.contextOrOutputLimit) {
+        try await stream(framedCompletion, bytes: 800_000)
+    }
+    #expect(lowerBound?.cause == .responseTooLarge)
+
+    let hugeAnswer = Data(("data: {\"choices\":[{\"delta\":{\"content\":\"" +
+        String(repeating: "a", count: ModelDriverRequest.defaultMaximumResponseBytes + 1) + "\"}}]}\n\n").utf8)
+    let answerBound = await expectDriverFailure(.contextOrOutputLimit) { try await stream([hugeAnswer]) }
+    #expect(answerBound?.cause == .responseTooLarge)
+    #expect(answerBound?.detail == "stream output exceeds response limit")
+
+    let longText = String(repeating: "a", count: liveTranslationRequest().outputConstraint.maximumCharacters + 1)
+    let tooManyCharacters = Data(("data: {\"choices\":[{\"delta\":{\"content\":\"" + longText + "\"}}]}\n\n").utf8)
+    let characters = await expectDriverFailure(.invalidResponse) { try await stream([tooManyCharacters]) }
+    #expect(characters?.cause == .responseTooLarge)
+
+    let oversizedWireChunk = Data(repeating: 0, count: 8 * 1_024 * 1_024 + 1)
+    let absoluteBound = await expectDriverFailure(.contextOrOutputLimit) {
+        try await stream([oversizedWireChunk], tokens: Int.max)
+    }
+    #expect(absoluteBound?.cause == .responseTooLarge)
+}
+
+@Test func cerebrasStreamAppliesQuickQuestionBudgetOnTheWire() async throws {
+    let capture = StreamCapture(chunks: [Data(completionSSE.utf8)])
+    let (store, _) = try streamHarness(capture)
+    let request = generationRequest("answer.quick", selection: .init(profileID: ProviderRuntimeCatalog.cerebrasFastProfileID))
+    let reply = try await store.stream(request) { _ in }
+    let sent = try jsonBody(await capture.firstRequest)
+    #expect(sent["max_completion_tokens"] as? Int == 8_192)
+    #expect(sent["reasoning_effort"] as? String == "none")
+    #expect(reply.record.attempts.last?.identity?.options.maximumOutputTokens == 8_192)
 }

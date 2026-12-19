@@ -1,8 +1,43 @@
 import AppKit
 import Foundation
-import HyperOverlayRuntime
 import Testing
 @testable import ClipboardHistory
+@testable import HyperOverlayRuntime
+
+@Test @MainActor func selectionEditRestorationSkipsOnlyTheExactBoardAndRevision() {
+    let restored = namedHistoryPasteboard()
+    let unrelated = namedHistoryPasteboard()
+    defer { restored.releaseGlobally(); unrelated.releaseGlobally() }
+
+    var source = ClipboardHistorySource(bundleID: "fixture.excluded")
+    let settings = ClipboardHistorySettings(excludedBundleIDs: ["fixture.excluded"])
+    let capture = ClipboardHistoryCapture(pasteboard: restored, currentSource: { source })
+    let otherCapture = ClipboardHistoryCapture(pasteboard: unrelated, currentSource: { .init(bundleID: "fixture.allowed") })
+    put("excluded text", on: restored)
+    if case .ignored = capture.read(settings: settings) {} else { Issue.record("Expected excluded copy to be ignored") }
+
+    source = ClipboardHistorySource(bundleID: "fixture.allowed")
+    _ = capture.read(settings: settings)
+    put("excluded text", on: restored)
+    SelectionEdit.recordRestoredClipboardRevision(restored.changeCount, on: restored.name)
+    if case .ignored = capture.read(settings: settings) {} else { Issue.record("Expected restored copy to be ignored") }
+
+    unrelated.clearContents()
+    put("independent copy", on: unrelated)
+    #expect(unrelated.changeCount == restored.changeCount)
+    guard case .captured(let independent, _) = otherCapture.read(settings: settings) else {
+        Issue.record("A different pasteboard's copy should still be captured")
+        return
+    }
+    #expect(independent == .text(plain: "independent copy"))
+
+    put("later copy", on: restored)
+    guard case .captured(let later, _) = capture.read(settings: settings) else {
+        Issue.record("A later revision should still be captured")
+        return
+    }
+    #expect(later == .text(plain: "later copy"))
+}
 
 @Test @MainActor func declaredHostCopySurvivesRestoringAnotherApplication() {
     let board = namedHistoryPasteboard()

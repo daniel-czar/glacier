@@ -9,6 +9,11 @@ private actor MapFixtureProducer {
         calls.append((input, form))
         return OmniMapSamples.document(for: OmniMapInput.parse(input, pinnedForm: form).pinnedForm ?? .matrix)
     }
+    func failFirst(_ input: String, _ form: OmniMapForm?) throws -> OmniMapDocument {
+        let document = run(input, form)
+        if calls.count == 1 { throw EphemeralToolFailure("Map provider is busy.", retryable: true) }
+        return document
+    }
     func count() -> Int { calls.count }
 }
 
@@ -87,6 +92,43 @@ private actor MapFixtureProducer {
         #expect(tool.viewController.routeLabel.toolTip?.contains("honesty") == true)
         #expect(tool.viewController.chooser.superview != nil)
         #expect(tool.session.copyableDocument == nil)
+        #expect(tool.viewController.keyHintsView.hints == [.init("esc", "Close")])
+        #expect(!tool.viewController.copyButton.isEnabled)
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func retryableMapFailureKeepsTheQuestionAndPinnedForm(useButton: Bool) async throws {
+        let producer = MapFixtureProducer()
+        let tool = OmniMapWindowController(producer: { try await producer.failFirst($0, $1) },
+                                          presentsInterface: false, debounce: .zero)
+        defer { tool.dismiss() }
+        tool.show()
+        tool.session.selectForm(.tree)
+        tool.session.inputChanged("a useful library")
+        try await mapSettled(tool.session)
+
+        let view = tool.viewController
+        let enter = mapKey(36, "\r")
+        #expect(view.routeLabel.toolTip == "Map provider is busy.")
+        #expect(!view.statusLabel.isHidden)
+        #expect(view.statusLabel.stringValue == "Map provider is busy.")
+        #expect(view.editor.string == "a useful library")
+        #expect(view.keyHintsView.hints == [.init("↩", "Retry"), .init("esc", "Close")])
+        #expect(view.copyButton.accessibilityLabel() == "Retry")
+        #expect(view.copyButton.isEnabled)
+        #expect(await producer.count() == 1)
+
+        if useButton { view.copyButton.performClick(nil) }
+        else { view.editor.keyDown(with: enter) }
+        try #require(tool.session.phase == .waiting)
+        tool.panel?.keyDown(with: enter)
+        try await mapSettled(tool.session)
+
+        let calls = await producer.calls
+        #expect(calls.map(\.0) == ["a useful library", "a useful library"])
+        #expect(calls.map(\.1) == [.tree, .tree])
+        #expect(tool.session.copyableDocument?.form == .tree)
+        #expect(view.keyHintsView.hints == [.init("↩", "Copy and close"), .init("␣", "Larger"), .init("esc", "Close")])
     }
 
     @Test @MainActor func currentMapCancellationExitsWaiting() async throws {

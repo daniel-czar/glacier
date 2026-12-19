@@ -111,7 +111,7 @@ public enum ModelBrokerError: Error, Sendable, Equatable, CustomStringConvertibl
         let label = ProviderRuntimeCatalog.profile(identity.profileID)?.displayName ?? ""
         let provider = ModelHumanFailure.providerName(displayName: label, driverID: identity.driverID)
         guard let kind = identity.failure else { return "\(provider): request failed" }
-        return "\(provider): \(ModelHumanFailure.reason(kind: kind, driverID: identity.driverID, detail: primary.detail))"
+        return "\(provider): \(ModelHumanFailure.reason(kind: kind, driverID: identity.driverID, detail: primary.detail, cause: identity.failureCause))"
     }
 }
 

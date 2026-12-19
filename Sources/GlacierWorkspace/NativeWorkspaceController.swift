@@ -48,6 +48,12 @@ public final class OmniNativeWorkspaceController {
             self?.canInvoke(actionID) ?? false
         }
         let launcherEnabled = launcher != nil && canInvoke("launcher.open")
+        let keepFirstAvailable = canInvoke("command.keepfirst") && canInvoke("launcher.open")
+        if !keepFirstAvailable {
+            if keepFirstWasAvailable { selectionEditRevision &+= 1 }
+            clearSelectionEdit()
+        }
+        keepFirstWasAvailable = keepFirstAvailable
         if !launcherEnabled { launcherPipeline?.cancel() }
         quickPadController.launcherEnabled = launcherEnabled
         newCommandMenuItem?.isEnabled = launcherEnabled
@@ -125,6 +131,8 @@ public final class OmniNativeWorkspaceController {
     private var charactersTarget: PasteTarget?
     /// Installed host presents this as a transient bezel, never a run notification.
     public var onInsertionNotice: ((String) -> Void)?
+    public var onSelectionEditNotice: ((String) -> Void)?
+    public var selectionClipboardIsAvailable: @MainActor () -> Bool = { true }
     public private(set) var lastInsertionNotice: String?
     public private(set) var stashTool: OmniStashWindowController?
     public private(set) var ratioTool: OmniRatioWindowController?
@@ -216,6 +224,15 @@ public final class OmniNativeWorkspaceController {
     private let stashPaste: @MainActor (PasteTarget?, () -> Void, () -> Bool, () -> Bool) async -> TargetedPasteFailure?
     private let restoreOriginOverride: (@MainActor () -> Void)?
     private let selectionCapture: NativeSelectionCapture
+    private struct OriginalSelectionEdit: Sendable {
+        let target: PasteTarget
+        let edit: SelectionEdit
+    }
+    private var originalSelectionEdit: OriginalSelectionEdit?
+    // Applying a confirmed edit intentionally deactivates the pad. Only
+    // explicit foreground replacements and policy changes supersede it.
+    private(set) var selectionEditRevision: UInt64 = 0
+    private var keepFirstWasAvailable = true
     private let ephemeralProducers: [OmniEphemeralToolKind: OmniEphemeralProducer]
     private let mapProducer: OmniMapProducer
     private let recallSessionFactory: @MainActor () -> OmniRecallSession
@@ -346,6 +363,7 @@ public final class OmniNativeWorkspaceController {
     private func reserveForegroundIntent(preservingExistingOrigin: Bool = false) -> ForegroundIntent {
         let hadOmniForeground = preservingExistingOrigin || (foregroundBeforeToolRelinquish ?? hasForegroundSurface)
         foregroundBeforeToolRelinquish = nil
+        supersedeSelectionEdit()
         if let origin = hostSurfaceOrigin?(), origin.active {
             focusOrigin.adoptOrigin(origin.processID, excluding: ProcessInfo.processInfo.processIdentifier)
         } else if !hadOmniForeground {
@@ -363,6 +381,7 @@ public final class OmniNativeWorkspaceController {
     /// A newer native Hyper chord supersedes queued Omni menu/notification work
     /// before that work reaches its first actor continuation.
     public func invalidatePendingForegroundIntent() {
+        supersedeSelectionEdit()
         interactionRevision += 1
         captureRevision += 1
     }
@@ -433,7 +452,7 @@ public final class OmniNativeWorkspaceController {
         if emojiSessionFactory == nil { Task.detached(priority: .utility) { _ = EmojiCorpus.shared } }
         self.launcher = launcher
         self.pasteboardWriter = pasteboardWriter ?? { text in
-            HostPasteboardWriter.writeText(text)
+            if !HostPasteboardWriter.writeText(text) { NSSound.beep() }
         }
         self.qrPasteboardWriter = qrPasteboardWriter
         if let pasteboardWriter {
@@ -583,6 +602,7 @@ public final class OmniNativeWorkspaceController {
 
     public func stop() {
         isQuitting = true
+        supersedeSelectionEdit()
         resultsRefreshGeneration += 1
         flushStashEdits()
         if let stashObserver { NotificationCenter.default.removeObserver(stashObserver) }
@@ -1055,7 +1075,7 @@ public final class OmniNativeWorkspaceController {
 
     private func insertCharacter(_ entry: CharacterEntry, text: String, from tool: OmniCharactersWindowController) async {
         let toolID = ObjectIdentifier(tool)
-        guard charactersTool === tool, charactersInsertInFlight != toolID,
+        guard !SelectionEdit.replacementInProgress, charactersTool === tool, charactersInsertInFlight != toolID,
               tool.session.selectedEntry?.scalar == entry.scalar, tool.session.selectedText == text else { return }
         charactersInsertInFlight = toolID
         defer { if charactersInsertInFlight == toolID { charactersInsertInFlight = nil } }
@@ -1180,7 +1200,7 @@ public final class OmniNativeWorkspaceController {
         }
         tool.onCopyOnly = { [weak self] entry in
             guard let self else { return }
-            _ = self.stashWriter(entry, false)
+            guard self.stashWriter(entry, false) else { return }
             self.dismissEphemeralTool(restoreFocus: true)
         }
         tool.onEdit = { [weak self] entry in self?.openStashInWorkspace(entryID: entry.id) }
@@ -1567,7 +1587,7 @@ public final class OmniNativeWorkspaceController {
     /// copied instead, so ⌘V still works wherever focus lands.
     private func pasteStashEntry(_ entry: OmniStashEntry, from tool: OmniStashWindowController, plainText: Bool = false) async {
         let toolID = ObjectIdentifier(tool)
-        guard stashTool === tool, stashPasteInFlight != toolID else { return }
+        guard !SelectionEdit.replacementInProgress, stashTool === tool, stashPasteInFlight != toolID else { return }
         // Returning to the target deactivates Omni; that is the paste, not a
         // click away, so resigning active must not close the tool mid-chain.
         stashPasteInFlight = toolID
@@ -1902,11 +1922,18 @@ public final class OmniNativeWorkspaceController {
         }
         expireLaunchUndoIfStale()
         let invocation = captureRevision
+        let selectionEditInvocation = selectionEditRevision
         focusOrigin.captureOrigin(excluding: ProcessInfo.processInfo.processIdentifier)
+        let originalForegroundPID = presentsInterface ? NSWorkspace.shared.frontmostApplication?.processIdentifier : nil
+        let target = PasteTarget(originalForegroundPID)
+        async let pendingSelectionEdit = pinOriginalSelection(target, intent: reservedIntent)
         let capture = await selectionCapture.captureCurrentSelection(
             excludingPID: ProcessInfo.processInfo.processIdentifier
         )
+        let candidate = await pendingSelectionEdit
+        let pinned = selectionEditInvocation == selectionEditRevision ? candidate : nil
         guard !isQuitting, !Task.isCancelled, canInvoke("launcher.open"), invocation == captureRevision else { return }
+        guard !presentsInterface || NSWorkspace.shared.frontmostApplication?.processIdentifier == originalForegroundPID else { return }
         if case .unavailable(.foregroundChanged) = capture { return }
 
         composerKey = nil
@@ -1916,13 +1943,142 @@ public final class OmniNativeWorkspaceController {
         switch capture {
         case .selected(let selection):
             importQuickSelection(selection)
+            if canInvoke("command.keepfirst"), let pinned, pinned.target.pid == selection.processID,
+               pinned.edit.text.utf16.elementsEqual(selection.text.utf16) {
+                originalSelectionEdit = pinned
+            }
         case .empty:
             break
         case .unavailable(let reason):
+            if canInvoke("command.keepfirst"), reason == .selectionTooLong {
+                originalSelectionEdit = pinned
+            }
             quickPadController.showTransientNotice(Self.unavailableNotice(reason))
         }
         workspace.hideWorkspace()
         showQuickPanel()
+    }
+
+    private func pinOriginalSelection(_ target: PasteTarget?, intent: ForegroundIntent) async -> OriginalSelectionEdit? {
+        func current() -> Bool {
+            !isQuitting && !Task.isCancelled && isCurrent(intent) &&
+                canInvoke("command.keepfirst") && canInvoke("launcher.open")
+        }
+        guard presentsInterface, current(), let target, let application = target.application,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid,
+              let edit = await SelectionEdit.capture(from: application, isCurrent: current), current()
+        else { return nil }
+        return OriginalSelectionEdit(target: target, edit: edit)
+    }
+
+    /// Hyper+0 operates only in the app that was frontmost at dispatch.
+    public func makeSelectionPlainText(target: PasteTarget) async {
+        let revision = captureRevision
+        func current() -> Bool {
+            !isQuitting && !Task.isCancelled && captureRevision == revision &&
+                canInvoke("native.plain-text") && NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid
+        }
+        guard current(), let application = target.application else { return }
+        guard selectionAccessIsGranted else {
+            onSelectionEditNotice?("Enable Accessibility to edit selected text")
+            return
+        }
+        guard let edit = await SelectionEdit.capture(from: application, isCurrent: current) else {
+            if current() { onSelectionEditNotice?("Select editable text first") }
+            return
+        }
+        guard canBeginSelectionReplacement else {
+            onSelectionEditNotice?("Clipboard is busy")
+            return
+        }
+        let replacement = PlainTextCleanup.plainText(edit.text)
+        let applied = await edit.replace(with: replacement, isCurrent: current)
+        if !applied, current() {
+            onSelectionEditNotice?("Couldn’t replace the original selection")
+        }
+    }
+
+    private func previewFirstLinkedAlternative() {
+        guard !isQuitting, canInvoke("command.keepfirst"), canInvoke("launcher.open") else { return }
+        guard selectionAccessIsGranted else {
+            quickPadController.showTransientNotice("Enable Accessibility to edit selected text")
+            return
+        }
+        guard let originalSelectionEdit else {
+            quickPadController.showTransientNotice("Select editable text before opening Glacier")
+            return
+        }
+        guard let result = LinkedAlternativePreview.result(for: originalSelectionEdit.edit) else {
+            quickPadController.showTransientNotice("No linked alternatives in the selection")
+            return
+        }
+        quickPadController.showLinkedAlternativePreview(result)
+    }
+
+    private func clearSelectionEdit() {
+        originalSelectionEdit = nil
+        if quickPadController.mode == .linkedAlternativePreview {
+            dismissQuickPad(restoreFocus: false)
+        }
+    }
+
+    private func supersedeSelectionEdit() {
+        selectionEditRevision &+= 1
+        clearSelectionEdit()
+    }
+
+    private func applyLinkedAlternativePreview() {
+        guard let originalSelectionEdit, let preview = quickPadController.result?.body,
+              quickPadController.mode == .linkedAlternativePreview,
+              canInvoke("command.keepfirst"), canInvoke("launcher.open")
+        else { return }
+        guard selectionAccessIsGranted else {
+            quickPadController.showTransientNotice("Enable Accessibility to edit selected text")
+            return
+        }
+        guard canBeginSelectionReplacement else {
+            quickPadController.showTransientNotice("Clipboard is busy. Press Return to try again.")
+            return
+        }
+        dismissQuickPad(restoreFocus: false)
+        let revision = selectionEditRevision
+        Task { [weak self] in
+            await self?.replaceOriginalSelection(originalSelectionEdit, with: preview, revision: revision)
+        }
+    }
+
+    private func replaceOriginalSelection(_ original: OriginalSelectionEdit, with replacement: String, revision: UInt64) async {
+        let target = original.target
+        let hostPID = ProcessInfo.processInfo.processIdentifier
+        func current() -> Bool {
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            return !isQuitting && !Task.isCancelled && selectionEditRevision == revision &&
+                canInvoke("command.keepfirst") && canInvoke("launcher.open") && (front == hostPID || front == target.pid)
+        }
+        guard current(), canBeginSelectionReplacement, selectionAccessIsGranted else { return }
+        guard let application = target.application,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid || application.activate(options: [])
+        else {
+            onSelectionEditNotice?("Couldn’t return to the original selection")
+            return
+        }
+        for _ in 0..<12 {
+            guard current() else { return }
+            if NSWorkspace.shared.frontmostApplication?.processIdentifier == target.pid { break }
+            try? await Task.sleep(for: .milliseconds(40))
+        }
+        guard current(), canBeginSelectionReplacement else { return }
+        let applied = await original.edit.replace(with: replacement, isCurrent: current)
+        if !applied, current() { onSelectionEditNotice?("Couldn’t replace the original selection") }
+    }
+
+    private var canBeginSelectionReplacement: Bool {
+        !SelectionEdit.replacementInProgress && stashPasteInFlight == nil &&
+            charactersInsertInFlight == nil && selectionClipboardIsAvailable()
+    }
+
+    private var selectionAccessIsGranted: Bool {
+        SystemOmniSelectionSnapshotProvider().accessibilityPermissionIsGranted()
     }
 
     /// The resident Hyper host uses this to arbitrate its shared foreground.
@@ -1943,6 +2099,7 @@ public final class OmniNativeWorkspaceController {
     }
 
     public func dismissQuickPad(restoreFocus: Bool) {
+        originalSelectionEdit = nil
         if let runID = padRunID {
             if case .working = quickPadController.mode {
                 detachPadRun(runID)
@@ -1953,8 +2110,8 @@ public final class OmniNativeWorkspaceController {
             padRunID = nil
             padRunShape = nil
             quickPadController.returnToComposing()
-        } else if quickPadController.isShowingLocalOptions {
-            // The lens picker is local: nothing ran, the text stays.
+        } else if quickPadController.mode == .linkedAlternativePreview || quickPadController.isShowingLocalOptions {
+            // Both previews are local and have no run to detach.
             quickPadController.returnToComposing()
         }
         captureRevision += 1
@@ -2076,12 +2233,14 @@ public final class OmniNativeWorkspaceController {
             wordCount: selection.text.split(whereSeparator: \.isWhitespace).count,
             bundleIdentifier: selection.bundleIdentifier
         ), selectionText: selection.text)
+        quickPadController.keepFirstSource = editor.string
         if replacedDraft { quickPadController.showTransientNotice("Replaced your unsent draft · ⌘Z restores it") }
     }
 
     private func setQuickProvenance(_ provenance: OmniRunProvenance?, selectionText: String? = nil) {
         quickProvenance = provenance
         quickSelectionText = provenance == nil ? nil : selectionText
+        quickPadController.keepFirstSource = nil
         quickPadController.setProvenance(provenance.map {
             OmniPadProvenance(source: $0.appName ?? "Selection", detail: $0.windowTitle, wordCount: $0.wordCount, bundleIdentifier: $0.bundleIdentifier)
         })
@@ -2208,6 +2367,8 @@ public final class OmniNativeWorkspaceController {
             self.pasteboardWriter(number)
             self.dismissQuickPad(restoreFocus: true)
         }
+        quickPadController.onKeepFirstRequested = { [weak self] in self?.previewFirstLinkedAlternative() }
+        quickPadController.onApplyLinkedAlternative = { [weak self] in self?.applyLinkedAlternativePreview() }
         quickPadController.onPronunciationRequested = { [weak self] term in
             _ = self?.beginPronunciation(term: term)
         }
@@ -2236,6 +2397,7 @@ public final class OmniNativeWorkspaceController {
         }
         quickPadController.onClearProvenance = { [weak self] in
             guard let self else { return }
+            self.originalSelectionEdit = nil
             self.setQuickText("")
             self.setQuickProvenance(nil)
         }
@@ -2363,7 +2525,7 @@ public final class OmniNativeWorkspaceController {
         workspace.onStashCopy = { [weak self] id in
             self?.flushStashEdits()
             guard let self, let entry = try? self.environment.stashStack?.entries().first(where: { $0.id == id }) else { return }
-            _ = self.stashWriter(entry, false)
+            guard self.stashWriter(entry, false) else { return }
             self.refreshStash(notice: "Copied · \(Self.stashExcerpt(entry))")
         }
         workspace.onStashDrop = { [weak self] id in self?.dropStashEntry(id: id) }
@@ -2853,7 +3015,7 @@ public final class OmniNativeWorkspaceController {
         guard padRunID == runID, let model = modelsByRunID[runID] else { return false }
         switch quickPadController.mode {
         case .working(let id), .result(let id): guard id == runID else { return false }
-        case .composing, .suggesting: return false
+        case .composing, .suggesting, .linkedAlternativePreview: return false
         }
         notifyingRunIDs.remove(runID)
         proposalCouriersOwed.remove(runID)
@@ -4178,6 +4340,7 @@ public final class OmniNativeWorkspaceController {
         guard padRunID == runID, quickPadController.result?.kind == .text else { return }
         guard let text = await latestResultText(runID: runID), padRunID == runID,
               quickPadController.result?.kind == .text else { return }
+        guard !SelectionEdit.isStagingPaste(on: .general) else { NSSound.beep(); return }
         pasteboardWriter(text)
         dismissQuickPad()
     }
@@ -4561,7 +4724,7 @@ public final class OmniNativeWorkspaceController {
         // nothing is cleared or closed under the user.
         let composing: Bool = switch quickPadController.mode {
         case .composing, .suggesting: true
-        case .working, .result: false
+        case .working, .result, .linkedAlternativePreview: false
         }
         guard composing, quickPadController.editor.string == query, quickPadController.annotations.isEmpty,
               quickPadController.launcherLane == padLane else { return }
@@ -4606,7 +4769,7 @@ public final class OmniNativeWorkspaceController {
         let pristine: Bool = switch quickPadController.mode {
         case .composing, .suggesting: editor.isEditable && quickPadController.provenance == nil
             && editor.string.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-        case .working, .result: false
+        case .working, .result, .linkedAlternativePreview: false
         }
         guard pristine else { return }
         quickPadController.setLauncherLane(lane)

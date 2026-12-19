@@ -646,6 +646,7 @@ public final class OmniPaperWindowController {
 
     /// ↩: copies exactly the marked text, keeps the record, closes.
     public func copyCurrentSelection() {
+        guard OmniPlainPasteboard.canCopyResult else { return }
         guard let text = session.copyText else { return }
         onCopy?(text)
         if session.noteCopied() { requestClose() }

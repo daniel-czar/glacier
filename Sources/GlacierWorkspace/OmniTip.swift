@@ -84,14 +84,8 @@ public enum OmniTip {
                     throw EphemeralToolFailure(failureReason(error))
                 } catch let error as ModelBrokerError {
                     if case .cancelled = error { throw CancellationError() }
-                    let attempts = error.record?.attempts ?? []
-                    let failure = attempts.first(where: { $0.outcome == .failed })?.identity?.failure
-                        ?? attempts.compactMap { $0.identity?.failure }.first
-                    let driver = attempts.first(where: { $0.outcome == .failed })?.identity?.driverID
-                        ?? attempts.first?.identity?.driverID ?? .cerebrasHTTP
-                    let message = failure.map { ModelHumanFailure.reason(kind: $0, driverID: driver) }
-                        ?? "model settings need attention"
-                    throw EphemeralToolFailure("Provider: \(message). Edit the cue to try again.")
+                    try Task.checkCancellation()
+                    throw EphemeralToolFailure.provider(error, tool: .tip)
                 } catch {
                     // Remote errors may echo the cue. Never show their text.
                     throw EphemeralToolFailure(kind.unavailableMessage)

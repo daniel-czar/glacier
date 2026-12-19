@@ -453,6 +453,7 @@ public final class OmniCharactersWindowController {
 
     @discardableResult
     public func copySelection() -> Bool {
+        guard OmniPlainPasteboard.canCopyResult else { return false }
         guard let entry = session.selectedEntry, let text = session.selectedText, let onCopy else { return false }
         onCopy(entry, text)
         return true

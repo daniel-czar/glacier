@@ -103,9 +103,11 @@ public typealias OmniEphemeralProducer = @Sendable (
 /// Only explicit user-facing failures may reveal their message in the window.
 public struct EphemeralToolFailure: Error, Sendable, Equatable {
     public let userMessage: String
+    public let retryable: Bool
 
-    public init(_ userMessage: String) {
+    public init(_ userMessage: String, retryable: Bool = false) {
         self.userMessage = userMessage
+        self.retryable = retryable
     }
 }
 
@@ -152,11 +154,16 @@ public final class OmniEphemeralSession {
         return output
     }
 
+    public var canRetry: Bool {
+        guard isOpen, descriptor.interaction == .liveCopy, case .failed = phase else { return false }
+        return failedRequestIsRetryable
+    }
+
     public var canSubmit: Bool {
-        guard isOpen, (descriptor.interaction == .explicitReplay || isManualMode),
-              !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+        guard isOpen, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               input.count <= descriptor.maximumInputCharacters else { return false }
         if descriptor.interaction == .explicitReplay { return phase != .waiting || producerTask == nil }
+        guard isManualMode else { return canRetry }
         switch phase {
         case .empty, .failed: return true
         case .waiting, .streaming, .ready: return false
@@ -172,6 +179,7 @@ public final class OmniEphemeralSession {
     private var lastAutomaticRequestsEnabled: Bool
     private var maximumOutputCharacters: Int { descriptor.maximumOutputCharacters }
     private var revision: UInt64 = 0
+    private var failedRequestIsRetryable = false
     private var debounceTask: Task<Void, Never>?
     private var producerTask: Task<Void, Never>?
 
@@ -205,17 +213,15 @@ public final class OmniEphemeralSession {
         inputChanged(proposedInput, preservingNotice: false)
     }
 
-    /// Explicit tools run only after a deliberate submit. Submitting unchanged
-    /// input starts a fresh invocation, which is how Enter replays audio.
+    /// Starts a fresh invocation for an explicit request, replay, or retry.
     public func submit() {
         guard canSubmit else { return }
         invalidateWork()
         outputIsCurrent = false
         notice = nil
         phase = .waiting
-        let currentRevision = revision
+        startProducer(input: input, revision: revision)
         onChange?()
-        startProducer(input: input, revision: currentRevision)
     }
 
     public func close() {
@@ -250,6 +256,8 @@ public final class OmniEphemeralSession {
             } else { onChange?() }
         } else if phase == .empty, !input.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             inputChanged(input, preservingNotice: true)
+        } else {
+            onChange?()
         }
     }
 
@@ -319,6 +327,7 @@ public final class OmniEphemeralSession {
     private func startProducer(input: String, revision: UInt64) {
         let producer = self.producer
         producerTask = Task { [weak self] in
+            guard !Task.isCancelled, self?.isCurrent(revision) == true else { return }
             do {
                 let completed = try await producer(input) { [weak self] delta in
                     await self?.receive(delta: delta, revision: revision)
@@ -327,7 +336,7 @@ public final class OmniEphemeralSession {
             } catch is CancellationError {
                 // A local edit or close changes the revision. An independently
                 // cancelled current request must leave the waiting state.
-                self?.fail(EphemeralToolFailure("Unable to complete this request. Try again."), revision: revision)
+                self?.fail(EphemeralToolFailure("Unable to complete this request. Try again.", retryable: true), revision: revision)
             } catch {
                 self?.fail(error, revision: revision)
             }
@@ -372,12 +381,12 @@ public final class OmniEphemeralSession {
             return
         }
         guard !completed.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
-            fail(EphemeralToolFailure("No result was returned. Try again."), revision: revision)
+            fail(EphemeralToolFailure("No result was returned. Try again.", retryable: true), revision: revision)
             return
         }
         if descriptor.resultStyle == .express {
             guard let result = OmniExpressProjection.decodeFinal(completed) else {
-                fail(EphemeralToolFailure("No usable alternatives were returned. Try again."), revision: revision)
+                fail(EphemeralToolFailure("No usable alternatives were returned. Try again.", retryable: true), revision: revision)
                 return
             }
             let previous = selectedExpressIndex.flatMap { expressOptions.indices.contains($0) ? expressOptions[$0] : nil }
@@ -398,13 +407,15 @@ public final class OmniEphemeralSession {
 
     private func fail(_ error: Error, revision: UInt64) {
         guard isCurrent(revision) else { return }
+        let failure = error as? EphemeralToolFailure
+        invalidateWork()
+        failedRequestIsRetryable = failure?.retryable == true
         output = ""
         conceptLens = nil
         expressOptions = []
         selectedExpressIndex = nil
         outputIsCurrent = false
-        phase = .failed((error as? EphemeralToolFailure)?.userMessage ?? "Unable to complete this request. Try again.")
-        producerTask = nil
+        phase = .failed(failure?.userMessage ?? "Unable to complete this request. Try again.")
         onChange?()
     }
 
@@ -431,6 +442,7 @@ public final class OmniEphemeralSession {
 
     private func invalidateWork() {
         revision &+= 1
+        failedRequestIsRetryable = false
         debounceTask?.cancel()
         producerTask?.cancel()
         debounceTask = nil

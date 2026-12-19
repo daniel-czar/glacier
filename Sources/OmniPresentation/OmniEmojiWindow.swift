@@ -522,6 +522,7 @@ public final class OmniEmojiWindowController {
 
     @discardableResult
     public func copySelection() -> Bool {
+        guard OmniPlainPasteboard.canCopyResult else { return false }
         guard let entry = session.selectedEntry, let onCopy else { return false }
         onCopy(entry)
         return true

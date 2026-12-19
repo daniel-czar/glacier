@@ -273,8 +273,11 @@ private let blurbPick = TipPick(term: "blurb", gloss: "back-cover summary", cue:
         #expect(tip.cells.map(\.term) == ["Fresh one", "Fresh two", "Fresh three"])
     }
 
-    @Test @MainActor func tipFailureShowsTheMarkAndKeepsPicked() async throws {
-        let fake = VolleyFake { _, _ in throw EphemeralToolFailure("Provider: the service did not answer.") }
+    @Test(arguments: [false, true]) @MainActor
+    func tipFailureShowsTheMarkAndKeepsPicked(retryable: Bool) async throws {
+        let fake = VolleyFake { _, _ in
+            throw EphemeralToolFailure("Provider: the service did not answer.", retryable: retryable)
+        }
         let tip = session(fake, library: [blurbPick])
         tip.open(input: "book cover text")
         try await waitUntil { tip.failure != nil }
@@ -285,12 +288,15 @@ private let blurbPick = TipPick(term: "blurb", gloss: "back-cover summary", cue:
         controller.loadViewIfNeeded()
         #expect(controller.routeLabel.toolTip == "Provider: the service did not answer.")
         #expect(controller.routeLabel.stringValue.hasPrefix("● "))
+        #expect(controller.hints.contains(.init("↩", "Copy and close")))
+        #expect(!tip.canRetry)
 
         let unpicked = session(fake)
         unpicked.open(input: "medicine de name magen")
         try await waitUntil { unpicked.failure != nil }
         #expect(unpicked.cells.isEmpty)
         #expect(unpicked.summaryLine == "No guesses")
+        #expect(unpicked.canRetry == retryable)
     }
 
     @Test @MainActor func tipCopyRecordsTheTermWithItsCueAndAnchors() async throws {
@@ -665,6 +671,71 @@ private let blurbPick = TipPick(term: "blurb", gloss: "back-cover summary", cue:
         cell.frame = NSRect(x: 0, y: 0, width: 60, height: narrow)
         cell.layoutContent()
         #expect(cell.termLabel.frame.height >= cell.termLabel.cell?.cellSize(forBounds: NSRect(x: 0, y: 0, width: cell.termLabel.frame.width, height: .greatestFiniteMagnitude)).height ?? .infinity)
+    }
+
+    @Test @MainActor func tipReturnWaitsWhileASelectionEditOwnsTheClipboard() async throws {
+        _ = NSApplication.shared
+        let fake = VolleyFake { _, _ in medicine }
+        let tip = session(fake)
+        let window = OmniTipWindowController(session: tip, presentsInterface: false)
+        var copied: [String] = []
+        var closed = 0
+        var clipboardIsFree = false
+        window.onCopy = { copied.append($0) }
+        window.onCloseRequested = { closed += 1 }
+        window.canCopyResult = { clipboardIsFree }
+        window.show(input: "medicine de name magen")
+        try await waitUntil { !tip.cells.isEmpty }
+        let term = try #require(tip.copyText)
+
+        window.copyCurrentSelection()
+        #expect(copied.isEmpty, "a staged selection edit keeps the clipboard")
+        #expect(closed == 0, "Tip stays open for a retry")
+
+        clipboardIsFree = true
+        window.copyCurrentSelection()
+        #expect(copied == [term])
+        #expect(closed == 1)
+        window.dismiss()
+    }
+
+    @Test(arguments: [false, true]) @MainActor
+    func tipRetriesTheSameCueAndAnchorsWhenNoResultCanBeCopied(useButton: Bool) async throws {
+        _ = NSApplication.shared
+        let fake = VolleyFake { _, index in
+            if index == 1 { throw EphemeralToolFailure("The request timed out.", retryable: true) }
+            return index == 0 ? medicine : volley(names: ["Rennie", "Talcid", "Riopan"])
+        }
+        let tip = session(fake)
+        let window = OmniTipWindowController(session: tip, presentsInterface: false)
+        defer { window.dismiss() }
+        let cue = "medicine de name magen"
+        window.show(input: cue)
+        try await waitUntil { !tip.cells.isEmpty }
+        try #require(tip.addAnchor())
+        try await waitUntil { tip.failure != nil }
+
+        let view = window.viewController
+        #expect(tip.anchors == ["Omeprazol"])
+        #expect(view.editor.string == cue)
+        #expect(view.hints == [.init("↩", "Retry")])
+        #expect(!view.copyButton.isHidden && view.copyButton.isEnabled)
+        #expect(view.copyButton.accessibilityLabel() == "Retry")
+        view.editor.keyDown(with: key(36, "\r", repeated: true))
+        #expect(tip.canRetry)
+        #expect(await fake.requests.count == 2)
+
+        if useButton { view.copyButton.performClick(nil) }
+        else { view.editor.keyDown(with: key(36, "\r")) }
+        #expect(!tip.canRetry)
+        #expect(tip.failure == nil)
+        try await waitUntil { tip.copyText == "Rennie" }
+        #expect(await fake.requests == [
+            TipVolleyRequest(cue: cue, near: [], not: []),
+            TipVolleyRequest(cue: cue, near: ["Omeprazol"], not: []),
+            TipVolleyRequest(cue: cue, near: ["Omeprazol"], not: [])
+        ])
+        #expect(view.hints.contains(.init("↩", "Copy and close")))
     }
 
     @Test @MainActor func tipHintsChipsAndKeysFollowTheSelection() async throws {
@@ -1103,6 +1174,36 @@ private let blurbPick = TipPick(term: "blurb", gloss: "back-cover summary", cue:
         try await waitUntil { !tip.cells.isEmpty }
         #expect(await fake.requests.count == 2)
         tip.close()
+    }
+
+    @Test @MainActor func tipManualFailureKeepsGuessUntilAutomaticModeOffersRetry() async throws {
+        _ = NSApplication.shared
+        let fake = VolleyFake { _, index in
+            if index == 0 { throw EphemeralToolFailure("The request timed out.", retryable: true) }
+            return medicine
+        }
+        let automatic = AutomaticSwitch(false)
+        let tip = manualSession(fake, automatic)
+        let window = OmniTipWindowController(session: tip, presentsInterface: false)
+        defer { window.dismiss() }
+        window.show(input: "medicine de name magen")
+        let view = window.viewController
+        view.editor.keyDown(with: key(36, "\r"))
+        try await waitUntil { tip.failure != nil }
+        #expect(view.hints == [.init("↩", "Guess"), .init("⌘↩", "Guess")])
+
+        automatic.enabled = true
+        tip.refreshAutomaticRequestMode()
+        #expect(view.hints == [.init("↩", "Retry")])
+        #expect(await fake.requests.count == 1)
+
+        automatic.enabled = false
+        tip.refreshAutomaticRequestMode()
+        #expect(view.hints == [.init("↩", "Guess"), .init("⌘↩", "Guess")])
+        view.editor.keyDown(with: key(36, "\r", flags: .command))
+        try await waitUntil { tip.copyText == "Omeprazol" }
+        #expect(tip.copyText == "Omeprazol")
+        #expect(await fake.requests.count == 2)
     }
 
     @Test @MainActor func tipManualHintsAskWithReturnUntilSomethingIsSelected() async throws {

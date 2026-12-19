@@ -96,6 +96,8 @@ public struct ModelReferenceCredentialResolver: ModelCredentialResolver {
 /// Bounded request handed to a driver after the broker resolved and reserved
 /// the attempt. The driver cannot change profile, connection or billing route.
 public struct ModelDriverRequest: Sendable {
+    public static let defaultMaximumResponseBytes = 1_000_000
+
     public let generation: ModelGenerationRequest
     public let profile: ModelProfile
     public let connection: ModelConnectionProfile
@@ -111,7 +113,7 @@ public struct ModelDriverRequest: Sendable {
         generationID: String,
         attemptID: String,
         deadline: ContinuousClock.Instant,
-        maximumResponseBytes: Int = 1_000_000
+        maximumResponseBytes: Int = ModelDriverRequest.defaultMaximumResponseBytes
     ) {
         self.generation = generation
         self.profile = profile
@@ -164,6 +166,7 @@ public struct ModelDriverResponse: Sendable, Equatable {
 /// credential, raw environment, or full process stream.
 public struct ModelDriverFailure: Error, Sendable, Equatable, CustomStringConvertible {
     public let kind: ModelFailureKind
+    public let cause: ModelFailureCause?
     public let detail: String?
     public let retryAfterSeconds: Double?
     public let observedAuthRoute: ModelAuthRoute?
@@ -174,6 +177,7 @@ public struct ModelDriverFailure: Error, Sendable, Equatable, CustomStringConver
 
     public init(
         _ kind: ModelFailureKind,
+        cause: ModelFailureCause? = nil,
         detail: String? = nil,
         retryAfterSeconds: Double? = nil,
         observedAuthRoute: ModelAuthRoute? = nil,
@@ -183,6 +187,7 @@ public struct ModelDriverFailure: Error, Sendable, Equatable, CustomStringConver
         usage: ModelUsage? = nil
     ) {
         self.kind = kind
+        self.cause = cause ?? (kind == .timeout ? .timeout : nil)
         self.detail = detail.map { String($0.prefix(400)) }
         self.retryAfterSeconds = retryAfterSeconds
         self.observedAuthRoute = observedAuthRoute
@@ -250,6 +255,8 @@ public extension ModelProviderDriver {
 // MARK: - Shared HTTP helpers
 
 enum ProviderHTTP {
+    static let maximumErrorBodyBytes = 65_536
+
     static func retryAfterSeconds(from headers: [String: String]) -> Double? {
         for (key, value) in headers where key.lowercased() == "retry-after" {
             if let seconds = Double(value.trimmingCharacters(in: .whitespaces)) { return seconds }
@@ -258,20 +265,26 @@ enum ProviderHTTP {
     }
 
     static func classify(status: Int, body: Data, retryAfter: Double?) -> ModelDriverFailure {
-        let message = errorMessage(from: body)
+        let payload = body.count <= maximumErrorBodyBytes
+            ? (try? JSONSerialization.jsonObject(with: body) as? [String: Any])
+            : nil
+        let message = payload.flatMap { errorMessage(from: $0) }
         switch status {
         case 401, 403: return ModelDriverFailure(.authRequired, detail: "HTTP \(status)\(message.map { ": \($0)" } ?? "")")
         case 402: return ModelDriverFailure(.quotaExhausted, detail: "HTTP 402\(message.map { ": \($0)" } ?? "")")
         case 408, 504: return ModelDriverFailure(.timeout, detail: "HTTP \(status)")
-        case 413: return ModelDriverFailure(.contextOrOutputLimit, detail: "HTTP 413\(message.map { ": \($0)" } ?? "")")
+        case 413: return ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "HTTP 413: request exceeds provider limit")
         case 429:
             if let message, message.lowercased().contains("quota") || message.lowercased().contains("insufficient") || message.lowercased().contains("billing") {
                 return ModelDriverFailure(.quotaExhausted, detail: "HTTP 429: \(message)", retryAfterSeconds: retryAfter)
             }
             return ModelDriverFailure(.rateLimited, detail: "HTTP 429\(message.map { ": \($0)" } ?? "")", retryAfterSeconds: retryAfter)
         case 400, 404, 422:
+            if let payload, isRequestTooLarge(payload) {
+                return ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "HTTP \(status): request exceeds provider limit")
+            }
             if let message, message.lowercased().contains("context") || message.lowercased().contains("too long") || message.lowercased().contains("maximum") {
-                return ModelDriverFailure(.contextOrOutputLimit, detail: "HTTP \(status): \(message)")
+                return ModelDriverFailure(.contextOrOutputLimit, detail: "HTTP \(status): context or output limit")
             }
             if let message, message.lowercased().contains("model") && (message.lowercased().contains("not found") || message.lowercased().contains("does not exist") || message.lowercased().contains("unknown")) {
                 return ModelDriverFailure(.modelMismatch, detail: "HTTP \(status): \(message)")
@@ -287,10 +300,26 @@ enum ProviderHTTP {
         }
     }
 
-    static func errorMessage(from body: Data) -> String? {
-        guard !body.isEmpty, body.count <= 65_536,
-              let object = try? JSONSerialization.jsonObject(with: body) as? [String: Any]
-        else { return nil }
+    static func isRequestTooLarge(_ payload: [String: Any]) -> Bool {
+        let error = payload["error"] as? [String: Any] ?? payload
+        let codes: Set<String> = [
+            "context_length_exceeded", "context_window_exceeded", "context_window_overflow",
+            "model_context_window_exceeded", "input_too_large", "input_too_long",
+            "payload_too_large", "prompt_too_long", "request_too_large"
+        ]
+        if [error["code"], error["type"]].contains(where: { value in
+            (value as? String).map { codes.contains($0.lowercased()) } ?? false
+        }) { return true }
+        guard let message = errorMessage(from: payload)?.lowercased() else { return false }
+        let phrases = [
+            "context length", "context window", "prompt is too long", "input is too long",
+            "input is too large", "request is too large", "payload too large",
+            "maximum number of input tokens", "reduce the length of the messages"
+        ]
+        return phrases.contains { message.contains($0) }
+    }
+
+    private static func errorMessage(from object: [String: Any]) -> String? {
         if let error = object["error"] as? [String: Any] {
             if let message = error["message"] as? String { return String(message.prefix(300)) }
             if let type = error["type"] as? String { return type }
@@ -301,18 +330,23 @@ enum ProviderHTTP {
     }
 
     static func mapTransportError(_ error: any Error) -> ModelDriverFailure {
+        if let failure = error as? ModelDriverFailure { return failure }
         if error is CancellationError { return ModelDriverFailure(.cancelled) }
         let ns = error as NSError
         if ns.domain == NSURLErrorDomain {
             switch ns.code {
             case NSURLErrorTimedOut: return ModelDriverFailure(.timeout, detail: "request timed out")
             case NSURLErrorCancelled: return ModelDriverFailure(.cancelled)
+            case NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet:
+                return ModelDriverFailure(.providerFailure, cause: .networkDrop, detail: "network connection lost")
             default: return ModelDriverFailure(.providerFailure, detail: "network error \(ns.code)")
             }
         }
         if let transport = error as? ModelProviderTransportError {
             switch transport {
             case .invalidResponse, .malformedPayload: return ModelDriverFailure(.invalidResponse, detail: String(describing: transport))
+            case .status(let code) where [408, 413, 504].contains(code):
+                return classify(status: code, body: Data(), retryAfter: nil)
             case .status(let code): return ModelDriverFailure(.providerFailure, detail: "HTTP \(code)")
             default: return ModelDriverFailure(.providerFailure, detail: String(describing: transport))
             }
@@ -432,7 +466,7 @@ public final class SharedURLSessionTransport: ModelHTTPExchangeTransport, ModelH
                             switch continuation.yield(pending) {
                             case .enqueued(_): break
                             case .dropped(_):
-                                continuation.finish(throwing: ModelDriverFailure(.contextOrOutputLimit, detail: "stream consumer fell behind"))
+                                continuation.finish(throwing: ModelDriverFailure(.contextOrOutputLimit, cause: .streamBufferOverflow, detail: "stream consumer fell behind"))
                                 return
                             case .terminated: return
                             @unknown default: return
@@ -442,7 +476,7 @@ public final class SharedURLSessionTransport: ModelHTTPExchangeTransport, ModelH
                     }
                     if !pending.isEmpty {
                         if case .dropped(_) = continuation.yield(pending) {
-                            continuation.finish(throwing: ModelDriverFailure(.contextOrOutputLimit, detail: "stream consumer fell behind"))
+                            continuation.finish(throwing: ModelDriverFailure(.contextOrOutputLimit, cause: .streamBufferOverflow, detail: "stream consumer fell behind"))
                             return
                         }
                     }

@@ -203,6 +203,7 @@ public final class OmniTipSession {
     private var revision: UInt64 = 0
     private var work: Task<Void, Never>?
     private var pending: Pending?
+    private var failedRequest: Pending?
     /// What was owed when the lens took the panel; asked for again on return.
     private var parkedPending: Pending?
     private var shownKey: Key?
@@ -240,6 +241,10 @@ public final class OmniTipSession {
     }
     /// What ↩ copies: the selected term, plain text.
     public var copyText: String? { selectedCell?.term }
+    /// Retry occupies Return only when it has no selected result to copy.
+    public var canRetry: Bool {
+        isOpen && selectedCell == nil && pending == nil && failedRequest != nil && canSend && !isManualMode
+    }
     /// Guess cells on screen, every volley, Picked excluded (the honesty line).
     public var guessCount: Int { cells.filter { !$0.isPicked }.count }
     public var isOnLastRow: Bool {
@@ -350,7 +355,7 @@ public final class OmniTipSession {
         lastAutomaticRequestsEnabled = enabled
         if !enabled {
             if pending != nil { invalidate() }
-        } else if pending == nil, canSend, volleys.isEmpty || isDimmed || shownKey != key(for: cue) {
+        } else if pending == nil, failedRequest == nil, canSend, volleys.isEmpty || isDimmed || shownKey != key(for: cue) {
             schedule(.base, delay: debounce)
         }
         onChange?()
@@ -467,6 +472,14 @@ public final class OmniTipSession {
     }
 
     // MARK: Verbs
+
+    public func retry() {
+        guard canRetry, let failedRequest else { return }
+        invalidate()
+        failure = nil
+        schedule(failedRequest, delay: .zero)
+        onChange?()
+    }
 
     /// ⇧↩ Nearer: the selected term becomes an anchor; the cue stays. The
     /// screen before it is kept, so removing that anchor brings it back.
@@ -613,8 +626,10 @@ public final class OmniTipSession {
                 guard self.isCurrent(requestRevision), !Task.isCancelled else { return }
                 self.fail("The request was cancelled. Edit the cue to try again.", kind: kind)
             } catch {
-                guard self.isCurrent(requestRevision) else { return }
-                self.fail((error as? EphemeralToolFailure)?.userMessage ?? "Tip is unavailable. Edit the cue to try again.", kind: kind)
+                guard self.isCurrent(requestRevision), !Task.isCancelled else { return }
+                let failure = error as? EphemeralToolFailure
+                self.fail(failure?.userMessage ?? "Tip is unavailable. Edit the cue to try again.",
+                          kind: kind, retryable: failure?.retryable == true)
             }
         }
     }
@@ -637,11 +652,12 @@ public final class OmniTipSession {
         onChange?()
     }
 
-    private func fail(_ reason: String, kind: Pending) {
+    private func fail(_ reason: String, kind: Pending, retryable: Bool = false) {
         isRequesting = false
         pending = nil
         work = nil
         failure = reason
+        failedRequest = retryable ? kind : nil
         if kind == .base {
             // The dimmed volley belonged to another cue; Picked stays.
             clearVolleys()
@@ -661,6 +677,7 @@ public final class OmniTipSession {
 
     private func invalidate() {
         revision &+= 1
+        failedRequest = nil
         work?.cancel()
         work = nil
         pending = nil

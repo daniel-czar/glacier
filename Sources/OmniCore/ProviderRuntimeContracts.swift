@@ -429,6 +429,17 @@ public enum ModelFailureKind: String, Codable, Sendable, CaseIterable, Hashable 
     }
 }
 
+/// Specific cause recorded when the driver can distinguish it. Routing and
+/// retries continue to use `ModelFailureKind`.
+public enum ModelFailureCause: String, Codable, Sendable, CaseIterable, Hashable {
+    case generationTruncated
+    case requestTooLarge
+    case responseTooLarge
+    case streamBufferOverflow
+    case networkDrop
+    case timeout
+}
+
 /// Derived connection state. Enabled does not mean ready; ready does not
 /// mean qualified. This is diagnostic; dispatch re-verifies every attempt.
 public enum ModelConnectionAvailability: String, Codable, Sendable, CaseIterable, Hashable {
@@ -519,6 +530,7 @@ public struct ModelAttemptIdentity: Codable, Sendable, Equatable, Hashable {
     public let resolvedModel: String?
     public let options: ModelGenerationOptions
     public let failure: ModelFailureKind?
+    public let failureCause: ModelFailureCause?
     public let retryAfterSeconds: Double?
     public let nativeReference: String?
     public let reportedPlan: String?
@@ -544,6 +556,7 @@ public struct ModelAttemptIdentity: Codable, Sendable, Equatable, Hashable {
         resolvedModel: String? = nil,
         options: ModelGenerationOptions = .init(),
         failure: ModelFailureKind? = nil,
+        failureCause: ModelFailureCause? = nil,
         retryAfterSeconds: Double? = nil,
         nativeReference: String? = nil,
         reportedPlan: String? = nil,
@@ -564,6 +577,7 @@ public struct ModelAttemptIdentity: Codable, Sendable, Equatable, Hashable {
         self.resolvedModel = resolvedModel
         self.options = options
         self.failure = failure
+        self.failureCause = failureCause
         self.retryAfterSeconds = retryAfterSeconds
         self.nativeReference = nativeReference
         self.reportedPlan = reportedPlan

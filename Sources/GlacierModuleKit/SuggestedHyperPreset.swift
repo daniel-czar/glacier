@@ -12,7 +12,7 @@ public enum SuggestedHyperPreset {
             "clipboard.clear-collection": 27, "clipboard.equalize": 24,
             "native.reveal": 15, "native.open": 31, "native.jump-to-root": 38,
             "native.editor": 1, "native.copy-path": 35,
-            "native.fence": 13, "native.gather-files": 5
+            "native.fence": 13, "native.gather-files": 5, "native.plain-text": 29
         ]
         var result = settings
         for (action, keyCode) in keys {

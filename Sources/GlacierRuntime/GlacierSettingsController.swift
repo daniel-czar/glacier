@@ -85,7 +85,7 @@ public final class GlacierSettingsController: NSWindowController {
         var modules: [NSView] = [label("Choose which functions are available. Turning a module off also disables its typed routes and shortcuts.")]
         let groups = Dictionary(grouping: composition.snapshot.registry.descriptors, by: \.moduleID)
         for id in groups.keys.sorted() where id != "settings" {
-            let title = ["native-utilities": "File and text utilities", "writing": "Writing tools", "clipboard": "Clipboard and Collect" ][id] ?? groups[id]!.first!.title
+            let title = ["native-utilities": "File and text utilities", "text-cleanup": "Text cleanup", "writing": "Writing tools", "clipboard": "Clipboard and Collect" ][id] ?? groups[id]!.first!.title
             if let reason = composition.snapshot.unavailableActions()[id] { modules.append(label(title + " · " + reason)); continue }
             modules.append(toggle(title, value: settings.modules[id]?.enabled ?? true) { value in owner.change { var item = $0.modules[id] ?? .init(); item.enabled = value; $0.modules[id] = item } })
             let reasons = Set(groups[id]!.compactMap { composition.snapshot.unavailableActions()[$0.id] })

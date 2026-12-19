@@ -5,7 +5,9 @@ public enum AppKitTermination {
     /// callback. The main dispatch queue cannot reenter itself to deliver a reply.
     public nonisolated static func replyAfterCleanup() {
         RunLoop.main.perform(inModes: [.common, .modalPanel]) {
-            MainActor.assumeIsolated { NSApp.reply(toApplicationShouldTerminate: true) }
+            MainActor.assumeIsolated {
+                SelectionEdit.finishBeforeTermination { NSApp.reply(toApplicationShouldTerminate: true) }
+            }
         }
         CFRunLoopWakeUp(CFRunLoopGetMain())
     }

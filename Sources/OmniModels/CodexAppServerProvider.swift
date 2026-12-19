@@ -424,7 +424,7 @@ public struct CodexAppServerDriver: ModelProviderDriver {
             if error is CancellationError { throw CancellationError() }
             let reference = relay.current().map { "thread:\($0.threadID.prefix(8))/turn:\($0.turnID.prefix(8))" }
             if let failure = error as? ModelDriverFailure {
-                throw ModelDriverFailure(failure.kind, detail: (failure.detail ?? failure.kind.rawValue) + uncertainty, retryAfterSeconds: failure.retryAfterSeconds, observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel, nativeReference: failure.nativeReference ?? reference, isolation: failure.isolation ?? baseIsolation, usage: failure.usage)
+                throw ModelDriverFailure(failure.kind, cause: failure.cause, detail: (failure.detail ?? failure.kind.rawValue) + uncertainty, retryAfterSeconds: failure.retryAfterSeconds, observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel, nativeReference: failure.nativeReference ?? reference, isolation: failure.isolation ?? baseIsolation, usage: failure.usage)
             }
             if let codex = error as? CodexAppServerProviderError {
                 switch codex {
@@ -434,6 +434,9 @@ public struct CodexAppServerDriver: ModelProviderDriver {
                 case .incompleteOutput: throw ModelDriverFailure(.invalidResponse, detail: codex.description, nativeReference: reference, isolation: baseIsolation)
                 default: throw ModelDriverFailure(.providerFailure, detail: codex.description, nativeReference: reference, isolation: baseIsolation)
                 }
+            }
+            if case CLIProcessError.outputTooLarge = error {
+                throw ModelDriverFailure(.providerFailure, cause: .streamBufferOverflow, detail: "CLI stream exceeded buffer limit", nativeReference: reference, isolation: baseIsolation)
             }
             throw ModelDriverFailure(.providerFailure, detail: String(describing: type(of: error)), nativeReference: reference, isolation: baseIsolation)
         }
@@ -541,7 +544,7 @@ public struct CodexAppServerDriver: ModelProviderDriver {
             throw ModelDriverFailure(.cancelled, detail: "turn interrupted", nativeReference: reference, isolation: isolation, usage: completion.usage)
         default:
             let failure = Self.classify(turnError: completion.error, isolation: isolation, usage: completion.usage)
-            throw ModelDriverFailure(failure.kind, detail: failure.detail, retryAfterSeconds: failure.retryAfterSeconds, observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel, nativeReference: reference, isolation: failure.isolation, usage: failure.usage)
+            throw ModelDriverFailure(failure.kind, cause: failure.cause, detail: failure.detail, retryAfterSeconds: failure.retryAfterSeconds, observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel, nativeReference: reference, isolation: failure.isolation, usage: failure.usage)
         }
     }
 
@@ -552,7 +555,8 @@ public struct CodexAppServerDriver: ModelProviderDriver {
         switch code {
         case "usageLimitExceeded", "sessionBudgetExceeded": return ModelDriverFailure(.quotaExhausted, detail: message, isolation: isolation, usage: usage)
         case "rateLimitExceeded", "serverOverloaded": return ModelDriverFailure(.rateLimited, detail: message, isolation: isolation, usage: usage)
-        case "contextWindowExceeded": return ModelDriverFailure(.contextOrOutputLimit, detail: message, isolation: isolation, usage: usage)
+        case "contextWindowExceeded":
+            return ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "request exceeds provider limit", isolation: isolation, usage: usage)
         case "unauthorized": return ModelDriverFailure(.authRequired, detail: message, isolation: isolation, usage: usage)
         case "sandboxError": return ModelDriverFailure(.isolationViolation, detail: message, isolation: isolation, usage: usage)
         default: break

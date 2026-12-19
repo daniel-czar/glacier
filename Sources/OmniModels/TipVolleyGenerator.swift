@@ -85,12 +85,15 @@ public enum TipVolleyGenerator {
     }
 
     /// A broker failure whose only cause is a reply of the wrong shape: every
-    /// failed attempt is `.invalidResponse` and nothing was cancelled.
+    /// failed attempt reports `.invalidResponse`, with no response size
+    /// failure and no cancelled attempt.
     static func isUnreadableReply(_ error: ModelBrokerError) -> Bool {
         guard case .failed(let record) = error,
               !record.attempts.contains(where: { $0.outcome == .cancelled }) else { return false }
         let failed = record.attempts.filter { $0.outcome == .failed }
-        return !failed.isEmpty && failed.allSatisfy { $0.identity?.failure == .invalidResponse }
+        return !failed.isEmpty && failed.allSatisfy {
+            $0.identity?.failure == .invalidResponse && $0.identity?.failureCause != .responseTooLarge
+        }
     }
 
     /// The reply as a JSON object, or nil when it is not one.
