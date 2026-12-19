@@ -147,6 +147,76 @@ private func expressFailureMessage(_ error: any Error) -> String? {
     }
 }
 
+@Test func expressPreservesParagraphsAcrossRecordBoundaries() async throws {
+    let phrase = "First paragraph.\n\nSecond paragraph."
+    let records = try expressAnswer(phrase: phrase).components(separatedBy: "\n")
+    try #require(records.count == 3)
+    let request = OmniExpressModelProducer.request(text: phrase)
+    #expect(request.prompt.contains("preserve useful paragraph breaks"))
+
+    for separator in ["\n", "\r\n"] {
+        let answer = ["", " \t", records[0], records[1], "  ", records[2], ""]
+            .joined(separator: separator)
+        let final = try OmniExpressModelProducer.finalResult(from: answer)
+        let result = try #require(OmniExpressProjection.decodeFinal(final))
+        #expect(result.options.first?.phrase == phrase)
+
+        let stream = ExpressStreamProjection()
+        let events = await stream.ingest(answer)
+        #expect(OmniExpressProjection.decodeStreaming(events.joined()) == result.options)
+    }
+}
+
+@Test func expressWaitsForTheSecondHalfOfASplitCRLF() async throws {
+    let answer = try expressAnswer()
+    let records = answer.components(separatedBy: "\n")
+    try #require(records.count == 3)
+    let stream = ExpressStreamProjection()
+    let prefix = await stream.ingest(records[0] + "\r\n" + records[1] + "\r")
+    #expect(prefix.isEmpty)
+    let first = await stream.ingest("\n\t\r\n" + records[2] + "\r")
+    #expect(first.count == 1)
+    let last = await stream.ingest("\n")
+    #expect(last.count == 1)
+    let final = try OmniExpressModelProducer.finalResult(from: answer)
+    let result = try #require(OmniExpressProjection.decodeFinal(final))
+    #expect(OmniExpressProjection.decodeStreaming((first + last).joined()) == result.options)
+}
+
+@Test func expressBlankLinesStillCountTowardsTheAnswerLimit() async throws {
+    let padding = String(repeating: " ", count: OmniExpressModelProducer.maximumAnswerCharacters - 1) + "\n"
+    let answer = try expressAnswer()
+    let stream = ExpressStreamProjection()
+    let blank = await stream.ingest(padding)
+    let events = await stream.ingest(answer + "\n")
+    #expect(blank.isEmpty)
+    #expect(events.isEmpty)
+    #expect(throws: ExpressResultError.invalidOutput) {
+        _ = try OmniExpressModelProducer.finalResult(from: padding + answer)
+    }
+}
+
+@Test func expressStreamRejectsOversizedFieldsAndMalformedRecords() async throws {
+    let malformed = try expressAnswer().replacingOccurrences(of: "\n", with: "\r\nnot JSON\r\n")
+    let tooLong = String(repeating: "x", count: OmniExpressProjection.maximumPhraseLength + 1)
+    let longCue = String(repeating: "x", count: OmniExpressProjection.maximumCueLength + 1)
+    let oversized = try expressAnswer(phrase: tooLong)
+    for answer in [malformed, oversized] {
+        let stream = ExpressStreamProjection()
+        let events = await stream.ingest(answer + "\r\n")
+        #expect(events.isEmpty)
+    }
+    #expect(throws: ExpressResultError.invalidOutput) {
+        _ = try OmniExpressModelProducer.finalResult(from: malformed)
+    }
+    let stream = ExpressStreamProjection()
+    let events = try await stream.ingest(expressAnswer(cue: longCue) + "\r\n")
+    #expect(events.count == 1)
+    #expect(throws: ExpressResultError.cueTooLong) {
+        _ = try OmniExpressModelProducer.finalResult(from: expressAnswer(cue: longCue))
+    }
+}
+
 @Test func expressLongestInputRewrittenSixWaysFitsEveryGuard() async throws {
     // German output for a 4,096-character English source runs about a third longer.
     let phrase = String(repeating: "Wort ", count: 1_100).trimmingCharacters(in: .whitespaces)
