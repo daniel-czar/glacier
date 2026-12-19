@@ -169,3 +169,21 @@ import Testing
     #expect(proposed.shortcuts["native.terminal"] == settings.shortcuts["native.terminal"])
     #expect(ModuleRegistry.builtIn.shortcutConflicts(settings: proposed).isEmpty)
 }
+
+@Test func textCleanupActionsAreLocalAndOnlyTheShortcutRequiresOptIn() throws {
+    let registry = ModuleRegistry.builtIn
+    var settings = GlacierSettings()
+    settings.ai.offline = true
+    settings.ai.paused = true
+    #expect(registry.descriptor(for: "native.plain-text")?.title == "Plain text")
+    #expect(registry.resolveSlash("/keepfirst", settings: settings) ==
+        .init(actionID: "command.keepfirst", status: .available))
+    #expect(registry.shortcutState(for: "native.plain-text", settings: settings).status == .disabledShortcut)
+    settings = try SuggestedHyperPreset.applying(to: settings)
+    #expect(settings.shortcuts["native.plain-text"]?.chord ==
+        (try GlacierShortcutChord(keyCode: 29, modifiers: [.command, .option, .control, .shift])))
+    #expect(settings.shortcuts["command.keepfirst"] == nil)
+    settings.modules["text-cleanup"] = .init(enabled: false)
+    #expect(registry.resolveAction("native.plain-text", settings: settings).status == .disabledModule)
+    #expect(registry.resolveSlash("/keepfirst", settings: settings).status == .disabledModule)
+}

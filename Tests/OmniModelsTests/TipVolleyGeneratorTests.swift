@@ -153,6 +153,16 @@ private func tipHarness(_ replies: [ScriptedOutcome]) throws -> RoutingHarness {
     #expect(await harness.driver(.cerebrasHTTP).callCount() == 1)
 }
 
+@Test func tipDoesNotRetryAnOversizedBrokerReply() async throws {
+    let oversized = String(repeating: "x", count: TipVolleyGenerator.maximumReplyCharacters + 1)
+    let harness = try tipHarness([.success(text: oversized), .success(text: medicine)])
+    let broker = ProviderRuntimeBrokerStore(broker: try harness.broker())
+    await #expect(throws: ModelBrokerError.self) {
+        _ = try await TipVolleyGenerator.generate(TipVolleyRequest(cue: "medicine de name magen"), broker: broker)
+    }
+    #expect(await harness.driver(.cerebrasHTTP).callCount() == 1)
+}
+
 @Test func tipGenerateNeverRetriesFewItemsOrABrokerFailure() async {
     let thin = ScriptedVolley([.reply(#"{"names":[{"t":"Omeprazol"},{"t":"magen"}],"words":[{"t":"Rennie"}]}"#), .reply(medicine)])
     await #expect(throws: TipVolleyError.tooFewItems(2)) {

@@ -622,7 +622,7 @@ private func padKey(_ code: UInt16, flags: NSEvent.ModifierFlags = []) -> NSEven
     type("/", into: controller)
     #expect(controller.isCompletionVisible)
     let expected = (controller.parser.manifest.commands.filter { $0.role != .alias }.map(\.token)
-        + [OmniPronunciationRoute.token, OmniRecallRoute.token, OmniRatioRoute.token, OmniExpressRoute.token, OmniMapRoute.token, OmniCharactersRoute.token, OmniWeatherRoute.token, OmniQRRoute.token, OmniRegexRoute.token, OmniPaperRoute.token, OmniTipRoute.token, "/calc"]
+        + [OmniPronunciationRoute.token, OmniRecallRoute.token, OmniRatioRoute.token, OmniExpressRoute.token, OmniMapRoute.token, OmniCharactersRoute.token, OmniWeatherRoute.token, OmniQRRoute.token, OmniRegexRoute.token, OmniPaperRoute.token, OmniTipRoute.token, LinkedAlternativePreview.token, "/calc"]
         + OmniClipboardRoute.tokens).sorted()
     #expect(controller.completionChoices.map(\.canonicalText) == expected)
     #expect(!controller.completionChoices.contains { $0.canonicalText == "/formal" || $0.canonicalText == "/retrieve" })

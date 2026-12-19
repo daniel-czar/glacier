@@ -36,7 +36,7 @@ extension OmniCommandPadViewController {
         switch mode {
         case .working(let boundID), .result(let boundID):
             guard boundID == runID else { return }
-        case .composing, .suggesting:
+        case .composing, .suggesting, .linkedAlternativePreview:
             return
         }
         let value = OmniPadResult(kind: .picker, body: find.pathList, summary: Self.pickerSummary(find))

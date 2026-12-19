@@ -370,10 +370,13 @@ public struct ClaudePrintDriver: ModelProviderDriver {
         case .failure(let error):
             if error is CancellationError { throw CancellationError() }
             if let failure = error as? ModelDriverFailure {
-                throw ModelDriverFailure(failure.kind, detail: failure.detail, retryAfterSeconds: failure.retryAfterSeconds, observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel, nativeReference: failure.nativeReference ?? "session:\(sessionID.prefix(8))", isolation: failure.isolation ?? isolation, usage: failure.usage)
+                throw ModelDriverFailure(failure.kind, cause: failure.cause, detail: failure.detail, retryAfterSeconds: failure.retryAfterSeconds, observedAuthRoute: failure.observedAuthRoute, resolvedModel: failure.resolvedModel, nativeReference: failure.nativeReference ?? "session:\(sessionID.prefix(8))", isolation: failure.isolation ?? isolation, usage: failure.usage)
             }
             if case CLIProcessError.deadlineExceeded = error {
                 throw ModelDriverFailure(.timeout, detail: "claude attempt deadline exceeded", nativeReference: "session:\(sessionID.prefix(8))", isolation: isolation)
+            }
+            if case CLIProcessError.outputTooLarge = error {
+                throw ModelDriverFailure(.providerFailure, cause: .streamBufferOverflow, detail: "CLI stream exceeded buffer limit", nativeReference: "session:\(sessionID.prefix(8))", isolation: isolation)
             }
             throw ModelDriverFailure(.providerFailure, detail: String(describing: error), nativeReference: "session:\(sessionID.prefix(8))", isolation: isolation)
         }
@@ -508,8 +511,9 @@ public struct ClaudePrintDriver: ModelProviderDriver {
                 if isError {
                     throw Self.classify(resultText: resultText, subtype: event["subtype"] as? String, apiErrorStatus: event["api_error_status"] as? Int, retryError: retryError, rateLimitStatus: rateLimitStatus, isolation: isolation, usage: usage)
                 }
-                if let stop = event["stop_reason"] as? String, stop == "max_tokens" {
-                    throw ModelDriverFailure(.contextOrOutputLimit, detail: "completion truncated at max_tokens", isolation: isolation, usage: usage)
+                let stop = event["stop_reason"] as? String
+                if stop == "max_tokens" || stop == "model_context_window_exceeded" {
+                    throw ModelDriverFailure(.contextOrOutputLimit, cause: .generationTruncated, detail: "completion truncated at the generation limit", isolation: isolation, usage: usage)
                 }
                 guard !resultText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                     throw ModelDriverFailure(.invalidResponse, detail: "empty result", isolation: isolation, usage: usage)
@@ -569,8 +573,11 @@ public struct ClaudePrintDriver: ModelProviderDriver {
         if retryError == "billing_error" || lowered.contains("billing") {
             return ModelDriverFailure(.quotaExhausted, detail: detail, isolation: isolation, usage: usage)
         }
-        if retryError == "max_output_tokens" || lowered.contains("max_output_tokens") || lowered.contains("prompt is too long") {
-            return ModelDriverFailure(.contextOrOutputLimit, detail: detail, isolation: isolation, usage: usage)
+        if apiErrorStatus == 413 || lowered.contains("prompt is too long") {
+            return ModelDriverFailure(.contextOrOutputLimit, cause: .requestTooLarge, detail: "request exceeds provider limit", isolation: isolation, usage: usage)
+        }
+        if retryError == "max_output_tokens" || lowered.contains("max_output_tokens") {
+            return ModelDriverFailure(.contextOrOutputLimit, cause: .generationTruncated, detail: "completion truncated at the generation limit", isolation: isolation, usage: usage)
         }
         if retryError == "model_not_found" || lowered.contains("model not found") {
             return ModelDriverFailure(.modelMismatch, detail: detail, isolation: isolation, usage: usage)

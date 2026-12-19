@@ -38,6 +38,10 @@ private actor ControlledEphemeralProducer {
         requests.removeValue(forKey: input)?.completion.resume(returning: output)
     }
 
+    func fail(_ error: EphemeralToolFailure, for input: String) {
+        requests.removeValue(forKey: input)?.completion.resume(throwing: error)
+    }
+
     func cancel(_ input: String) {
         requests.removeValue(forKey: input)?.completion.resume(throwing: CancellationError())
     }
@@ -64,6 +68,13 @@ private func replayDescriptor() -> OmniEphemeralToolDescriptor {
         routeTitle: "Pronunciation", routeProviderLabel: "Dictionary + audio",
         interaction: .explicitReplay, debounce: .zero
     )
+}
+
+@MainActor
+private func returnEvent(repeated: Bool = false) throws -> NSEvent {
+    try #require(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+        timestamp: 0, windowNumber: 0, context: nil, characters: "\r",
+        charactersIgnoringModifiers: "\r", isARepeat: repeated, keyCode: 36))
 }
 
 @MainActor
@@ -133,8 +144,140 @@ func ephemeralCurrentProducerCancellationExitsWaitingButStaleCancellationIsIgnor
     await producer.cancel("second")
     await waitForSession { if case .failed = session.phase { return true }; return false }
     #expect(session.phase == .failed("Unable to complete this request. Try again."))
+    #expect(session.canRetry)
     #expect(session.copyableOutput == nil)
     session.close()
+}
+
+@Test(arguments: [false, true]) @MainActor
+func ephemeralRetryableFailureOffersRetryAndReturnsToCopy(useButton: Bool) async throws {
+    _ = NSApplication.shared
+    let producer = ControlledEphemeralProducer()
+    let window = OmniEphemeralWindowController(
+        descriptor: descriptor(),
+        producer: { input, onDelta in try await producer.run(input, onDelta: onDelta) },
+        presentsInterface: false)
+    let enter = try returnEvent()
+    let repeatedEnter = try returnEvent(repeated: true)
+    var copied: [String] = []
+    window.onCopy = { copied.append($0) }
+    let origin = useButton ? OmniToolOrigin(tool: "Tip", detail: "a clue") : nil
+    let closeLabel = useButton ? "Back to Tip" : "Close"
+    window.show(input: "same question", origin: origin)
+    let panel = try #require(window.panel)
+    let view = window.viewController
+    let session = window.session
+    await producer.waitUntilStarted("same question")
+    await producer.emit("unusable partial", for: "same question")
+    await producer.fail(EphemeralToolFailure("Provider is busy.", retryable: true), for: "same question")
+    await waitForSession { session.phase == .failed("Provider is busy.") }
+
+    #expect(view.editor.string == "same question")
+    #expect(view.statusLabel.stringValue == "Provider is busy.")
+    #expect(session.output.isEmpty)
+    #expect(session.copyableOutput == nil)
+    #expect(view.keyHintsView.hints == [.init("↩", "Retry"), .init("esc", closeLabel)])
+    #expect(view.copyButton.accessibilityLabel() == "Retry")
+    #expect(view.copyButton.isEnabled)
+    view.editor.keyDown(with: repeatedEnter)
+    #expect(session.phase == .failed("Provider is busy."))
+    #expect(await producer.startedCount(for: "same question") == 1)
+
+    if useButton { view.copyButton.performClick(nil) }
+    else { view.editor.keyDown(with: enter) }
+    try #require(session.phase == .waiting)
+    #expect(view.statusLabel.isHidden)
+    #expect(!view.copyButton.isEnabled)
+    panel.keyDown(with: enter)
+    await producer.waitUntilStarted("same question")
+    await producer.emit("new partial", for: "same question")
+    view.editor.keyDown(with: enter)
+    await producer.complete("finished answer", for: "same question")
+    await waitForSession { session.phase == .ready }
+
+    #expect(await producer.startedCount(for: "same question") == 2)
+    #expect(view.keyHintsView.hints == [.init("↩", "Copy and close"), .init("esc", closeLabel)])
+    #expect(view.copyButton.accessibilityLabel() == "Copy and close")
+    #expect(copied.isEmpty)
+    panel.keyDown(with: enter)
+    #expect(copied == ["finished answer"])
+    #expect(!session.isOpen)
+}
+
+@Test @MainActor
+func ephemeralRetryRequiresACurrentEligibleFailure() async throws {
+    _ = NSApplication.shared
+    let producer = ControlledEphemeralProducer()
+    let window = OmniEphemeralWindowController(
+        descriptor: descriptor(maximumInputCharacters: 8),
+        producer: { input, onDelta in try await producer.run(input, onDelta: onDelta) },
+        presentsInterface: false)
+    let enter = try returnEvent()
+    let view = window.viewController
+    let session = window.session
+    window.show(input: "first")
+    await producer.waitUntilStarted("first")
+    session.inputChanged("second")
+    await producer.waitUntilStarted("second")
+    await producer.fail(EphemeralToolFailure("Stale failure.", retryable: true), for: "first")
+    await producer.fail(EphemeralToolFailure("Configure a provider."), for: "second")
+    await waitForSession { session.phase == .failed("Configure a provider.") }
+
+    #expect(view.keyHintsView.hints == [.init("esc", "Close")])
+    #expect(!view.copyButton.isEnabled)
+    view.editor.keyDown(with: enter)
+    #expect(session.phase == .failed("Configure a provider."))
+
+    session.inputChanged("third")
+    await producer.waitUntilStarted("third")
+    await producer.fail(EphemeralToolFailure("Provider is busy.", retryable: true), for: "third")
+    await waitForSession { session.canRetry }
+    session.inputChanged("overlong text")
+    view.editor.keyDown(with: enter)
+    #expect(!session.canRetry)
+    #expect(session.phase == .failed("Input is too long. Select or type less text."))
+    #expect(view.keyHintsView.hints == [.init("esc", "Close")])
+    #expect(await producer.startedCount(for: "second") == 1)
+    #expect(await producer.startedCount(for: "overlong text") == 0)
+    window.dismiss()
+}
+
+@Test @MainActor
+func ephemeralManualFailureOffersRetryAndAllowsDeliberateResubmission() async throws {
+    _ = NSApplication.shared
+    let producer = ControlledEphemeralProducer()
+    var automaticRequests = false
+    let window = OmniEphemeralWindowController(
+        descriptor: descriptor(),
+        producer: { input, onDelta in try await producer.run(input, onDelta: onDelta) },
+        presentsInterface: false, automaticRequestsEnabled: { automaticRequests })
+    let enter = try returnEvent()
+    let view = window.viewController
+    let session = window.session
+    window.show(input: "manual question")
+    #expect(await producer.startedCount(for: "manual question") == 0)
+    view.editor.keyDown(with: enter)
+    try #require(session.phase == .waiting)
+    await producer.waitUntilStarted("manual question")
+    await producer.fail(EphemeralToolFailure("Provider is busy.", retryable: true), for: "manual question")
+    await waitForSession { session.phase == .failed("Provider is busy.") }
+
+    #expect(view.keyHintsView.hints == [.init("↩", "Retry"), .init("esc", "Close")])
+    automaticRequests = true
+    session.refreshAutomaticRequestMode()
+    #expect(view.keyHintsView.hints == [.init("↩", "Retry"), .init("esc", "Close")])
+    automaticRequests = false
+    session.refreshAutomaticRequestMode()
+    #expect(view.keyHintsView.hints == [.init("↩", "Retry"), .init("esc", "Close")])
+    #expect(await producer.startedCount(for: "manual question") == 1)
+
+    view.editor.keyDown(with: enter)
+    try #require(session.phase == .waiting)
+    await producer.waitUntilStarted("manual question")
+    await producer.complete("finished answer", for: "manual question")
+    await waitForSession { session.phase == .ready }
+    #expect(session.copyableOutput == "finished answer")
+    window.dismiss()
 }
 
 @Test @MainActor

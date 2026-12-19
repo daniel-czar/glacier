@@ -4,7 +4,7 @@ alias: spin acoustic sun note guide another
 kind: reference
 title: Using Glacier
 created: '2026-11-04'
-updated: '2026-12-13'
+updated: '2026-12-14'
 summary: Practical setup, provider configuration and everyday tool behavior.
 tags: [glacier, macos, user-guide]
 ---
@@ -30,6 +30,19 @@ stay off until you opt in per tool. Search folders, clipboard collection and
 login startup are separate choices. The navigation checkpoint contains no keys
 or copies of your settings. Safe preview keeps OS setup actions unavailable and
 lets you try the local examples.
+
+## Retrying a question
+
+If Quick Question, Translate, Concept Lens, Express or Map shows **↩ Retry**,
+press Return or click the round arrow to send the same text again. Map keeps
+your selected form. A retry makes a new request and may count toward your
+provider usage. You can edit the text instead. When a result is ready,
+Return copies it and closes the panel.
+
+An output limit means the model ran out of room to finish. Reasoning can
+use some of that allowance even for a short question. If the panel says the
+request itself is too large, shorten the input. Timeouts and interrupted
+connections have their own messages.
 
 Settings applies validated edits as made. Add provider credentials explicitly; saving never contacts a provider. Add folders to local search or opt into Home. Choose enabled modules separately from their keyboard bindings. The shortcuts tab records actual chords; physical-key remapping remains external. API tools support manual generation and optional automatic requests.
 
@@ -115,6 +128,23 @@ with its gloss, the words and chips you used, the date and a count;
 **Settings → Tools & Data → Tip** shows how many there are. A guess can name
 something that does not exist; Tip does not check terms against any other
 source.
+
+## Clean up selected text
+
+Enable **Plain text** in **Settings → Shortcuts**. The suggested Hyper layout
+assigns **Hyper+0**. Select text in an editor and press the shortcut to remove
+rich formatting, bold and italic Markdown, and link markup. For example,
+`**[North](url)** / [[South|Southbound]]` becomes `North / Southbound`.
+
+To keep only the first linked alternative, open the command pad over the
+selection and add a space and `/keepfirst` after the imported text. You can
+also replace the pad input with just `/keepfirst`. Return previews the full
+replacement, which would be `North` in this example. Press Return again to
+apply it or Escape to cancel. Ordinary slashes such as `km/h` stay intact.
+
+Both actions run locally. They need macOS Accessibility access and a single
+editable selection. Glacier checks that the original selection is still there
+before pasting. Use the editor's Undo command to reverse the edit.
 
 ## Paper
 

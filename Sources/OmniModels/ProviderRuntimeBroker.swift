@@ -23,7 +23,7 @@ public struct ProviderRuntimeBounds: Sendable, Equatable {
         maximumConcurrentCLIAttemptsPerConnection: Int = 1,
         sessionReservationWait: Duration = .seconds(45),
         maximumTransientRetryAfter: Duration = .seconds(6),
-        maximumResponseBytes: Int = 1_000_000
+        maximumResponseBytes: Int = ModelDriverRequest.defaultMaximumResponseBytes
     ) {
         self.maximumAttemptsPerGeneration = maximumAttemptsPerGeneration
         self.httpAttemptTimeout = httpAttemptTimeout
@@ -105,7 +105,16 @@ public enum ModelHumanFailure {
         }
     }
 
-    public static func reason(kind: ModelFailureKind, driverID: ModelDriverID, detail: String? = nil) -> String {
+    public static func reason(kind: ModelFailureKind, driverID: ModelDriverID, detail: String? = nil, cause: ModelFailureCause? = nil) -> String {
+        switch cause {
+        case .generationTruncated: return "generation reached its output token limit"
+        case .requestTooLarge: return "request exceeds the provider’s input limit"
+        case .responseTooLarge: return "response exceeds the app’s size limit"
+        case .streamBufferOverflow: return "response stream exceeded the app’s buffer limit"
+        case .networkDrop: return "connection dropped before the response completed"
+        case .timeout: return "request timed out"
+        case nil: break
+        }
         switch kind {
         case .disabled: return "connection is off"
         case .unconfigured:
@@ -390,7 +399,7 @@ public struct ProviderRuntimeBroker: Sendable {
         apiTransition: ModelAPITransitionPermission?,
         migrationIssue: ModelSettingsMigrationIssue?
     ) -> ModelRouteCandidate {
-        guard let profile = registry.effectiveProfile(profileID, settings: settings) else {
+        guard let profile = registry.commandProfile(profileID, settings: settings, commandID: command.commandID, source: source) else {
             return placeholder(profileID: profileID, verdict: .excluded(.unconfigured, detail: "unknown model profile"))
         }
         guard let connection = registry.effectiveConnection(profile.connectionID, settings: settings) else {
@@ -537,7 +546,7 @@ public struct ProviderRuntimeBroker: Sendable {
             } else { throw ModelBrokerError.unavailable(record(for: effectiveRequest, attempts: [], route: route)) }
             throw ModelBrokerError.unavailable(record(for: effectiveRequest, attempts: [failure], route: route))
         }
-        guard let profile = registry.effectiveProfile(candidate.profileID, settings: settings),
+        guard let profile = registry.commandProfile(candidate.profileID, settings: settings, commandID: request.commandID, source: resolution.selectionSource),
               let connection = registry.effectiveConnection(candidate.connectionID, settings: settings),
               let driver = registry.driver(for: connection) as? any ModelStreamingProviderDriver
         else {
@@ -586,7 +595,7 @@ public struct ProviderRuntimeBroker: Sendable {
                 throw ModelBrokerError.failed(record(for: effectiveRequest, attempts: [mismatch], route: route))
             }
             guard Self.valid(response.text, for: effectiveRequest.outputConstraint) else {
-                let invalid = attempt(candidate, profile: profile, connection: connection, attemptID: attemptID, outcome: .failed, latency: latency, response: nil, failure: .init(.invalidResponse, detail: "invalid translation output shape"))
+                let invalid = attempt(candidate, profile: profile, connection: connection, attemptID: attemptID, outcome: .failed, latency: latency, response: response, failure: Self.invalidOutput(response.text, for: effectiveRequest.outputConstraint))
                 throw ModelBrokerError.failed(record(for: effectiveRequest, attempts: [invalid], route: route))
             }
             let success = attempt(candidate, profile: profile, connection: connection, attemptID: attemptID, outcome: .succeeded, latency: latency, response: response, failure: nil)
@@ -650,7 +659,7 @@ public struct ProviderRuntimeBroker: Sendable {
             if Task.isCancelled {
                 throw ModelBrokerError.cancelled(record(for: effectiveRequest, attempts: attempts, route: route))
             }
-            guard let profile = registry.effectiveProfile(candidate.profileID, settings: settings),
+            guard let profile = registry.commandProfile(candidate.profileID, settings: settings, commandID: request.commandID, source: resolution.selectionSource),
                   let connection = registry.effectiveConnection(candidate.connectionID, settings: settings),
                   let driver = registry.driver(for: connection)
             else { continue }
@@ -714,7 +723,7 @@ public struct ProviderRuntimeBroker: Sendable {
                         break
                     }
                     guard Self.valid(response.text, for: effectiveRequest.outputConstraint) else {
-                        attempts.append(attempt(candidate, profile: profile, connection: connection, attemptID: attemptID, outcome: .failed, latency: latency, response: response, failure: .init(.invalidResponse, detail: "invalid response shape")))
+                        attempts.append(attempt(candidate, profile: profile, connection: connection, attemptID: attemptID, outcome: .failed, latency: latency, response: response, failure: Self.invalidOutput(response.text, for: effectiveRequest.outputConstraint)))
                         sawProviderFailure = true
                         break
                     }
@@ -848,6 +857,7 @@ public struct ProviderRuntimeBroker: Sendable {
                 resolvedModel: response?.resolvedModel ?? failure?.resolvedModel,
                 options: profile.options,
                 failure: failure?.kind,
+                failureCause: failure?.cause,
                 retryAfterSeconds: failure?.retryAfterSeconds,
                 nativeReference: response?.nativeReference ?? failure?.nativeReference,
                 reportedPlan: response?.reportedPlan,
@@ -883,6 +893,13 @@ public struct ProviderRuntimeBroker: Sendable {
         case .chatGPTSubscription, .claudeSubscription, .openAIAPIKey, .anthropicAPIKey: .capableRemote
         case .localService: .localCapable
         }
+    }
+
+    private static func invalidOutput(_ text: String, for constraint: ModelOutputConstraint) -> ModelDriverFailure {
+        if constraint.maximumCharacters > 0, text.count > constraint.maximumCharacters {
+            return .init(.invalidResponse, cause: .responseTooLarge, detail: "response exceeds character limit")
+        }
+        return .init(.invalidResponse, detail: "invalid response shape")
     }
 
     static func valid(_ text: String, for constraint: ModelOutputConstraint) -> Bool {
@@ -1073,7 +1090,7 @@ public actor ProviderRuntimeBrokerStore: ModelGenerating {
     /// command-specific output; this method never invokes a model.
     public func recordQualification(commandID: String, profileID: String, evidenceReference: String, now: Date = Date()) throws -> ModelQualification {
         guard let command = policy.command(named: commandID) else { throw ModelBrokerError.missingPolicy(commandID: commandID) }
-        guard let profile = registry.effectiveProfile(profileID, settings: broker.settings) else {
+        guard let profile = registry.commandProfile(profileID, settings: broker.settings, commandID: commandID) else {
             throw ModelBrokerError.invalidSettings("unknown profile \(profileID)")
         }
         guard profile.eligibleCommandIDs.contains(commandID) else {
@@ -1119,14 +1136,14 @@ public actor ProviderRuntimeBrokerStore: ModelGenerating {
         guard maximumAttempts > 0, maximumAttempts <= 12 else { throw ModelBrokerError.invalidSettings("trial attempts must be 1...12") }
         guard !registry.isFixture else { throw ModelBrokerError.invalidSettings("fixture registries do not run qualification trials") }
         guard !commandIDs.isEmpty else { throw ModelBrokerError.invalidSettings("a trial names at least one command") }
-        guard let profile = registry.effectiveProfile(profileID, settings: broker.settings) else {
-            throw ModelBrokerError.invalidSettings("unknown profile \(profileID)")
-        }
         let trialID = UUID().uuidString.lowercased()
         let candidate = QualificationTrial(trialID: trialID, profileID: profileID, commandIDs: commandIDs.sorted(), maximumAttempts: maximumAttempts, remainingAttempts: maximumAttempts)
         var entries: [ModelQualification] = []
         for commandID in commandIDs {
             guard let command = policy.command(named: commandID) else { throw ModelBrokerError.missingPolicy(commandID: commandID) }
+            guard let profile = registry.commandProfile(profileID, settings: broker.settings, commandID: commandID) else {
+                throw ModelBrokerError.invalidSettings("unknown profile \(profileID)")
+            }
             guard profile.eligibleCommandIDs.contains(commandID) else { throw ModelBrokerError.invalidSettings("\(profileID) is not declared for \(commandID)") }
             entries.append(ModelQualification(commandID: commandID, profileID: profileID, qualificationBinding: profile.qualificationBinding, outputShape: command.outputShape, evidenceReference: candidate.evidenceReference, recordedAt: now))
         }

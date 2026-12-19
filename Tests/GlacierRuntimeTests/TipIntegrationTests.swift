@@ -449,7 +449,8 @@ private func withoutProvider(_ base: GlacierWorkspaceEnvironment) -> GlacierWork
             try await waitUntil { tip.session.failure != nil }
             let failure = try #require(tip.session.failure)
             // The default connection is off: the broker's fixed wording, never its detail.
-            #expect(failure == "Provider: connection is off. Edit the cue to try again.")
+            #expect(failure == "Cerebras: connection is off.")
+            #expect(!tip.session.canRetry)
             #expect(!failure.contains("magen"))
             #expect(tip.session.cells.isEmpty && tip.session.summaryLine == "No guesses")
             #expect(h.networkSinceStart.isEmpty, "Tip's request path sends and probes nothing: \(h.networkSinceStart)")

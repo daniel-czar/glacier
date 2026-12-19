@@ -4,7 +4,7 @@ alias: raven crumble start any tiny review
 kind: architecture
 title: Glacier architecture
 created: '2026-11-02'
-updated: '2026-12-13'
+updated: '2026-12-14'
 tags:
 - glacier
 - macos
@@ -44,6 +44,23 @@ Mail's selection path uses bounded WebKit text markers on the focused web
 area when the normal selection attributes cannot supply text. Weather keeps
 its panel open through Core Location consent and reconciles focus return with
 the authorization callback. Switching to an unrelated app still dismisses it.
+
+### Selection cleanup
+
+The Text cleanup module exposes the opt-in Plain text shortcut and the
+pad-local `/keepfirst` command. Both run locally and require an editable
+selection exposed through Accessibility. The direct action preserves each
+label. The command can remove words, so it displays the proposed replacement
+before applying it. Disabling the module invalidates pending edits.
+
+`SelectionEdit` pins the application, window, control, range and text
+before the pad takes focus. It checks them again before one native paste.
+Using clipboard text as a fallback would risk replacing an unrelated
+selection. A string-only paste can inherit the original formatting, so the
+temporary item also offers unstyled rich representations. The editor owns Undo.
+Glacier restores the previous clipboard after observing the caret move or
+reaching a bounded timeout. A newer copy takes precedence. Clipboard history
+skips the temporary item and the exact restored revision.
 
 ## Deliberate boundaries
 
@@ -96,6 +113,47 @@ Choosing one model for all tools (setup, or Settings' "Use … for AI tools") pi
 Launcher `/translate` and `/meaning` share their command, and so their route, with Translate (Hyper+L) and Concept Lens, so after a Qwen choice they run on `cerebras-fast-low` and `cerebras-concept-high`. Launcher proposals (`tier2.proposal`) were designed for `cerebras-careful`, which runs GPT-OSS 120B; the rule keys on the model, so they follow a Qwen choice. A profile is tuned when it is not eligible for `answer.quick` (`ProviderRuntimeCatalog.isTuned`). Setup and the "Use … for AI tools" buttons offer only the other profiles (`ProviderRuntimeCatalog.allToolsProfiles`), and setup refuses a tuned profile; Settings keeps a tuned profile's model-identifier field. The per-tool menus list every profile and mark each command's tuned profile "(Recommended)" from the same table. A per-tool choice is saved as chosen; a later all-tools choice replaces every route. Routes saved before this rule stay until the model is chosen again.
 
 Rejected alternatives: clearing routes so that each tool falls back to its own default (without a qualification ledger every tool would become unavailable); swapping the profile at send time for Translate and Concept Lens only (Settings would no longer show the route a tool actually uses, the reason Express rejected the same approach); keying the rule on the connection instead of the model (any Cerebras choice would move launcher proposals to GPT-OSS, and a GPT-OSS choice would still send most tools to Qwen); and the earlier Express-only mapping (`3c23289`), which left Translate, Concept Lens, Map, Regex, drafting and stance on the all-tools choice.
+
+## Completion limits and retries
+
+`CommandCompletionBudget.swift` applies a minimum completion allowance to
+built-in Cerebras profiles before routing and dispatch. The tool keeps the
+selected model and reasoning level. Custom model identifiers, explicit
+generation options and other providers keep their existing settings.
+
+| Command or tool | Minimum completion tokens |
+| --- | ---: |
+| Quick Question, Structure and Expand | 8,192 |
+| Concept Lens and Meaning | 16,384 |
+| Map | 16,384 |
+| Translate, drafting, stance and Regex | 16,384 |
+| Express | 16,384 |
+| Tip | 4,096 |
+
+The allowance includes reasoning. Lens and Map have separate rules so either
+can change without losing the saved model selection. Raising the shared fast
+profile everywhere would also affect small lookups and slugs. Those keep
+their existing limits. The text guards allow 16,384 characters for Quick
+Question and 24,576 for up to four translations of a 4,096-character input.
+The default streaming transport allows up to 8 MiB for event framing while
+retaining the separate answer-size limit.
+
+Glacier's manual mode waits for the initial Return. A failed manual request
+can be retried without enabling automatic requests.
+
+A failed request keeps its input. Retry starts a fresh request only when
+the user presses Return or clicks the retry button. The session rejects
+stale completions and duplicate submissions during generation. A fresh
+request avoids copying incomplete data or automatically spending a second
+request. The existing Map validation and correction rules still apply.
+
+`EphemeralProviderDiagnostic` sends a failure summary to the local macOS
+unified log under category `EphemeralProvider`. Its fields are the tool and
+driver enums, failure kind and cause, token ceiling, reported completion and
+reasoning counts, and elapsed milliseconds. A dash means unavailable.
+No prompt, answer, model selector, provider message, URL or request identifier
+enters that log. The OS controls retention. Inspect recent failures with
+`/usr/bin/log show --last 1h --predicate 'category == "EphemeralProvider"'`.
 
 ## Express output
 
@@ -242,11 +300,10 @@ found: the broker's own `.jsonObject` check (`.invalidResponse`) or the
 generator's parse. A second unreadable reply is "The model's answer could
 not be read, twice." Cancellation, a timeout, a missing connection, a limit,
 any other broker failure and a readable reply with fewer than three valid
-items are never retried. With no provider runtime the tool shows the fixed
-"Tip needs a configured language provider. Your picks still answer."; a
-broker failure shows `Provider: <fixed reason>. Edit the cue to try again.`
-and any other error the fixed unavailable line, never provider text that may
-echo the cue.
+items are never retried automatically. The provider diagnostic contains
+only failure metadata. In automatic mode, a recoverable failure with no
+selected term offers Return or the round Retry button for the same cue
+and anchors. Manual mode keeps Guess. A current selection keeps Copy.
 
 ### Validation (`TipVolleyValidator`, OmniCore)
 

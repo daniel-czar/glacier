@@ -19,7 +19,8 @@ public enum OmniMapModelProducer {
                 throw CancellationError()
             } catch let error as ModelBrokerError {
                 if case .cancelled = error { throw CancellationError() }
-                throw EphemeralToolFailure("Map is unavailable. Edit the question to try again.")
+                try Task.checkCancellation()
+                throw EphemeralToolFailure.provider(error, tool: .map)
             } catch {
                 throw EphemeralToolFailure("Map is unavailable. Edit the question to try again.")
             }

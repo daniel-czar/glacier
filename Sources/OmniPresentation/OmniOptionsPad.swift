@@ -77,7 +77,7 @@ public extension OmniCommandPadViewController {
         switch mode {
         case .working(let boundID), .result(let boundID):
             guard boundID == runID else { return }
-        case .composing, .suggesting:
+        case .composing, .suggesting, .linkedAlternativePreview:
             return
         }
         dismissCompletion()
@@ -379,7 +379,7 @@ extension OmniCommandPadViewController {
     /// Shown in the body while the text is material; it replaces the *Add a
     /// command to this text* hint for that state and never takes the caret.
     func refreshOfferRow(_ parsed: ParsedIntent) {
-        let show = isViewLoaded && isOfferMaterial(parsed) && !isCompletionVisible
+        let show = isViewLoaded && !isKeepFirstInput && isOfferMaterial(parsed) && !isCompletionVisible
         guard show else {
             if let row = offerRowView {
                 row.removeFromSuperview()

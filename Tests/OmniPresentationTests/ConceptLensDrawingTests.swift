@@ -166,7 +166,9 @@ let diagnosisLensJSON = #"""
         #expect(tool.session.phase == .failed("No result was returned. Try again."))
         #expect(tool.session.conceptLens == nil && tool.session.copyableOutput == nil)
         #expect(!tool.viewController.statusLabel.stringValue.isEmpty)
-        #expect(!tool.viewController.copyButton.isEnabled)
+        #expect(tool.session.canRetry)
+        #expect(tool.viewController.copyButton.isEnabled)
+        #expect(tool.viewController.copyButton.accessibilityLabel() == "Retry")
         tool.dismiss()
     }
 }

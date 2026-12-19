@@ -69,6 +69,16 @@ public struct OmniSurfaceSnapshot: Equatable, Sendable {
 /// AppKit writes the legacy string type and bridges it to the plain-text
 /// UTIs; RTF is what carries tints and pills elsewhere.
 enum OmniPlainPasteboard {
+    /// Keep a copy-and-close surface open for retry while the original
+    /// editor is still consuming a selection replacement.
+    @MainActor static var canCopyResult: Bool {
+        guard !SelectionEdit.isStagingPaste(on: .general) else {
+            NSSound.beep()
+            return false
+        }
+        return true
+    }
+
     static func isPlainText(_ type: NSPasteboard.PasteboardType) -> Bool {
         type == .string || type.rawValue == "NSStringPboardType"
     }

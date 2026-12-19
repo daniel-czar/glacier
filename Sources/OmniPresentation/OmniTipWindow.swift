@@ -439,16 +439,20 @@ public final class OmniTipViewController: NSViewController, NSTextViewDelegate {
     /// `↩ Guess` stands in for copy while nothing current is selected.
     public var hints: [OmniPadKeyHint] {
         let manual: [OmniPadKeyHint] = session.canRequestManually ? [.init("⌘↩", "Guess")] : []
-        let enter: [OmniPadKeyHint] = enterAsks ? [.init("↩", "Guess")] : enterCopies ? [.init("↩", "Copy and close")] : []
+        let enter: [OmniPadKeyHint] = if session.canRetry { [.init("↩", "Retry")] }
+            else if enterAsks { [.init("↩", "Guess")] }
+            else if enterCopies { [.init("↩", "Copy and close")] }
+            else { [] }
         guard session.selectedCell != nil else { return enter + manual }
         return (session.canNearer ? [.init("⇧↩", "Nearer")] : []) + (isLensAvailable() ? [.init("⇥", "Lens")] : [])
             + manual + enter
     }
 
-    /// ↩, the round button: copy and close, or ask when manual mode has
-    /// nothing current to copy yet.
+    /// ↩ and the round button share the action shown in the hint.
     func submitOrCopy() {
-        if enterAsks { session.requestNow() } else if enterCopies { onCopyRequested?() }
+        if session.canRetry { session.retry() }
+        else if enterAsks { session.requestNow() }
+        else if enterCopies { onCopyRequested?() }
     }
 
     public func render() {
@@ -466,11 +470,14 @@ public final class OmniTipViewController: NSViewController, NSTextViewDelegate {
         routeLabel.setAccessibilityLabel(session.failure.map { "\(session.summaryLine). \($0)" } ?? session.summaryLine)
         keyHintsView.hints = hints
         let asks = enterAsks
-        copyButton.isHidden = session.copyText == nil && !asks
-        copyButton.isEnabled = enterCopies || asks
-        copyButton.symbolName = asks ? "sparkles" : "doc.on.doc"
-        copyButton.setAccessibilityLabel(asks ? "Ask for guesses" : "Copy and close")
-        copyButton.toolTip = asks ? "Ask for guesses from the current words" : "Copy and close"
+        let retry = session.canRetry
+        copyButton.isHidden = session.copyText == nil && !asks && !retry
+        copyButton.isEnabled = enterCopies || asks || retry
+        copyButton.symbolName = if retry { "arrow.clockwise" } else if asks { "sparkles" } else { "doc.on.doc" }
+        let actionLabel = if retry { "Retry" } else if asks { "Ask for guesses" } else { "Copy and close" }
+        copyButton.setAccessibilityLabel(actionLabel)
+        copyButton.toolTip = if retry { "Retry with the current cue and anchors" }
+            else if asks { "Ask for guesses from the current words" } else { "Copy and close" }
         copyButton.needsDisplay = true
         if session.isRequesting {
             if workingIndicator == nil {
@@ -641,6 +648,9 @@ public final class OmniTipWindowController {
     public var onFocusLost: (() -> Void)?
     /// Writes plain text to the pasteboard; the host injects it.
     public var onCopy: ((String) -> Void)?
+    /// False while a selection edit still owns the clipboard: ↩ then keeps
+    /// Tip open for a retry. Tests replace it; the app reads the pasteboard.
+    var canCopyResult: @MainActor () -> Bool = { OmniPlainPasteboard.canCopyResult }
     /// ⇥ on a selection: the term and the cue as typed.
     public var onLensRequested: ((_ term: String, _ cue: String) -> Void)?
     private let presentsInterface: Bool
@@ -752,7 +762,7 @@ public final class OmniTipWindowController {
 
     /// ↩: the selected term as plain text, the pick stored, the tool closed.
     public func copyCurrentSelection() {
-        guard !isParked else { return }
+        guard !isParked, canCopyResult() else { return }
         guard let text = session.copyText, let onCopy else { return }
         onCopy(text)
         session.noteCopied()

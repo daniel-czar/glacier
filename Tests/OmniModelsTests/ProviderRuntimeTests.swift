@@ -1306,6 +1306,14 @@ let cerebrasCompletion = #"{"id":"chatcmpl-cerebras-1","model":"qwen-3.8-27b","c
     let (truncated, _) = driver(json: #"{"model":"qwen-3.8-27b","choices":[{"finish_reason":"length","message":{"content":"partial"}}],"usage":{"prompt_tokens":1,"completion_tokens":2}}"#)
     let limit = await expectDriverFailure(.contextOrOutputLimit) { try await truncated.generate(driverRequest(profile: profile, connection: connection)) }
     #expect(limit?.usage?.outputTokens == 2)
+    #expect(limit?.cause == .generationTruncated)
+
+    let (contextOverflow, _) = driver(status: 400, json: #"{"error":{"message":"maximum context length exceeded while handling private source"}}"#)
+    let context = await expectDriverFailure(.contextOrOutputLimit) {
+        try await contextOverflow.generate(driverRequest(profile: profile, connection: connection))
+    }
+    #expect(context?.cause == .requestTooLarge)
+    #expect(context?.detail?.contains("private source") == false)
 
     let (empty, _) = driver(json: #"{"model":"qwen-3.8-27b","choices":[{"finish_reason":"stop","message":{"content":"   "}}]}"#)
     await expectDriverFailure(.invalidResponse) { try await empty.generate(driverRequest(profile: profile, connection: connection)) }
@@ -1467,7 +1475,8 @@ let anthropicMessage = #"{"id":"msg_01","type":"message","model":"claude-sonnet-
     #expect((jsonBodyValue["system"] as? String)?.contains("JSON object") == true)
 
     let truncated = AnthropicHTTPDriver(transport: CapturingExchangeTransport(json: #"{"model":"claude-sonnet-4-5-20250929","content":[{"type":"text","text":"partial"}],"stop_reason":"max_tokens"}"#), credentials: ModelReferenceCredentialResolver())
-    await expectDriverFailure(.contextOrOutputLimit) { try await truncated.generate(driverRequest(profile: capable, connection: connection)) }
+    let outputLimit = await expectDriverFailure(.contextOrOutputLimit) { try await truncated.generate(driverRequest(profile: capable, connection: connection)) }
+    #expect(outputLimit?.cause == .generationTruncated)
     let overloaded = AnthropicHTTPDriver(transport: CapturingExchangeTransport(status: 529, json: #"{"error":{"type":"overloaded_error","message":"Overloaded"}}"#), credentials: ModelReferenceCredentialResolver())
     await expectDriverFailure(.rateLimited) { try await overloaded.generate(driverRequest(profile: capable, connection: connection)) }
     let limited = AnthropicHTTPDriver(transport: CapturingExchangeTransport(status: 429, headers: ["retry-after": "3"], json: #"{"error":{"type":"rate_limit_error","message":"Rate limited"}}"#), credentials: ModelReferenceCredentialResolver())
@@ -1510,8 +1519,10 @@ let anthropicMessage = #"{"id":"msg_01","type":"message","model":"claude-sonnet-
     let jsonRequest = await transport.requests.last
     #expect(try jsonBody(jsonRequest)["format"] as? String == "json")
 
-    let truncated = OllamaHTTPDriver(transport: CapturingExchangeTransport(json: #"{"model":"qwen3:8b","response":"partial","done_reason":"length"}"#))
-    await expectDriverFailure(.contextOrOutputLimit) { try await truncated.generate(driverRequest(profile: fast, connection: local)) }
+    let truncated = OllamaHTTPDriver(transport: CapturingExchangeTransport(json: #"{"model":"qwen3:8b","response":"","prompt_eval_count":2,"eval_count":4,"done_reason":"length"}"#))
+    let outputLimit = await expectDriverFailure(.contextOrOutputLimit) { try await truncated.generate(driverRequest(profile: fast, connection: local)) }
+    #expect(outputLimit?.cause == .generationTruncated)
+    #expect(outputLimit?.usage == ModelUsage(inputTokens: 2, outputTokens: 4))
     let missing = OllamaHTTPDriver(transport: CapturingExchangeTransport(status: 404, json: #"{"error":"model 'qwen3:8b' not found"}"#))
     await expectDriverFailure(.modelMismatch) { try await missing.generate(driverRequest(profile: fast, connection: local)) }
     let empty = OllamaHTTPDriver(transport: CapturingExchangeTransport(json: #"{"model":"qwen3:8b","response":""}"#))
@@ -2301,7 +2312,10 @@ struct ClaudeHarness {
     let rejected = #"{"type":"rate_limit_event","rate_limit_info":{"status":"rejected","isUsingOverage":false}}"#
     await expectDriverFailure(.quotaExhausted) { try await run { plan in [claudeInitLine(sessionID: plan.sessionID, cwd: plan.workingDirectory.path), rejected, failed] } }
     let truncated = #"{"type":"result","is_error":false,"result":"partial","stop_reason":"max_tokens"}"#
-    await expectDriverFailure(.contextOrOutputLimit) { try await run { plan in [claudeInitLine(sessionID: plan.sessionID, cwd: plan.workingDirectory.path), truncated] } }
+    let outputLimit = await expectDriverFailure(.contextOrOutputLimit) {
+        try await run { plan in [claudeInitLine(sessionID: plan.sessionID, cwd: plan.workingDirectory.path), truncated] }
+    }
+    #expect(outputLimit?.cause == .generationTruncated)
     let billed = #"{"type":"result","is_error":false,"result":"ok","modelUsage":{"claude-opus-4-1":{}}}"#
     await expectDriverFailure(.modelMismatch) { try await run { plan in [claudeInitLine(sessionID: plan.sessionID, cwd: plan.workingDirectory.path), billed] } }
     let denied = #"{"type":"result","is_error":false,"result":"ok","permission_denials":[{"tool_name":"Bash"}]}"#

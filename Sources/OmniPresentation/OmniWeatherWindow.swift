@@ -394,6 +394,7 @@ public final class OmniWeatherWindowController {
 
     @discardableResult
     public func copySelection() -> Bool {
+        guard OmniPlainPasteboard.canCopyResult else { return false }
         guard let text = session.copyText, let onCopy else { return false }
         onCopy(text)
         return true
